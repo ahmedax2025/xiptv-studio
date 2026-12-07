@@ -291,6 +291,22 @@ db.exec(`
     status TEXT NOT NULL DEFAULT 'ready',
     created_at TEXT NOT NULL
   );
+
+  CREATE TABLE IF NOT EXISTS remote_storages (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    host TEXT NOT NULL,
+    port INTEGER NOT NULL DEFAULT 22,
+    username TEXT NOT NULL,
+    auth_type TEXT NOT NULL DEFAULT 'password',
+    secret_enc TEXT NOT NULL DEFAULT '',
+    remote_path TEXT NOT NULL,
+    mount_path TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'unmounted',
+    last_error TEXT NOT NULL DEFAULT '',
+    auto_mount INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+  );
 `);
 
 function seedCinemaTemplates(): void {

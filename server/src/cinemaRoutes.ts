@@ -30,8 +30,18 @@ import {
   listRenderedAssets
 } from './db.js';
 import { FFMPEG_BIN, generateThumbnail, isEncoderWorking, probeMedia } from './mediaProbe.js';
-import { SAMPLE_DIR, UPLOADS_AUDIO_DIR, UPLOADS_LOGOS_DIR, UPLOADS_SUBTITLES_DIR } from './paths.js';
+import { REMOTE_MOUNTS_DIR, SAMPLE_DIR, UPLOADS_AUDIO_DIR, UPLOADS_LOGOS_DIR, UPLOADS_SUBTITLES_DIR } from './paths.js';
 import { playoutManager } from './playoutEngine.js';
+import {
+  browseMountedStorage,
+  encryptSecret,
+  getRemoteStorageById,
+  isMounted,
+  listRemoteStorages,
+  mountRemoteStorage,
+  unmountRemoteStorage,
+  validateSshParams
+} from './remoteStorage.js';
 import { logAudit, requireRole } from './security.js';
 import { searchTmdb } from './tmdb.js';
 import type { MediaItem } from './types.js';
@@ -1215,6 +1225,106 @@ export function createCinemaRouter(): express.Router {
 
     logAudit(req.auth!.username, 'CREATE_PACKAGE_CHANNEL', channelName, pkg.name, req.ip || '');
     res.status(201).json({ ok: true, channel: getChannelById(cid) });
+  });
+
+  // 15. Remote Ubuntu SSH / SSHFS Zero-Disk Storage Servers
+  router.get('/remote-storage', async (_req, res) => {
+    const rows = listRemoteStorages();
+    const enriched = await Promise.all(
+      rows.map(async (r) => {
+        if (process.platform === 'linux') {
+          const liveMounted = await isMounted(r.mount_path);
+          if (liveMounted && r.status !== 'mounted') {
+            db.prepare("UPDATE remote_storages SET status = 'mounted', last_error = '' WHERE id = ?").run(r.id);
+            return { ...r, status: 'mounted' as const };
+          }
+          if (!liveMounted && r.status === 'mounted') {
+            db.prepare("UPDATE remote_storages SET status = 'unmounted' WHERE id = ?").run(r.id);
+            return { ...r, status: 'unmounted' as const };
+          }
+        }
+        return r;
+      })
+    );
+    res.json(enriched);
+  });
+
+  router.post('/remote-storage', requireRole('admin', 'operator'), async (req, res) => {
+    const b = req.body || {};
+    const name = String(b.name || '').trim();
+    const host = String(b.host || '').trim();
+    const port = Number(b.port || 22);
+    const username = String(b.username || 'root').trim();
+    const authType = b.auth_type === 'key' ? 'key' : 'password';
+    const secret = String(b.secret || '');
+    const remotePath = String(b.remote_path || '/').trim();
+    const autoMount = b.auto_mount !== false ? 1 : 0;
+
+    if (!name) return res.status(400).json({ error: 'اسم سيرفر التخزين مطلوب' });
+    const vErr = validateSshParams({ host, port, username, remote_path: remotePath });
+    if (vErr) return res.status(400).json({ error: vErr });
+    if (!secret) return res.status(400).json({ error: 'كلمة مرور SSH أو المفتاح السري مطلوب' });
+
+    const id = uuidv4();
+    const safeSlug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || id.slice(0, 6);
+    const mountPath = path.join(REMOTE_MOUNTS_DIR, `${safeSlug}-${id.slice(0, 5)}`);
+    fs.mkdirSync(mountPath, { recursive: true });
+
+    db.prepare(`
+      INSERT INTO remote_storages (id, name, host, port, username, auth_type, secret_enc, remote_path, mount_path, status, last_error, auto_mount, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'unmounted', '', ?, ?)
+    `).run(id, name, host, port, username, authType, encryptSecret(secret), remotePath, mountPath, autoMount, new Date().toISOString());
+
+    logAudit(req.auth!.username, 'ADD_REMOTE_SSH', name, `${username}@${host}:${remotePath}`, req.ip || '');
+
+    let mountResult = null;
+    if (b.mountNow !== false) {
+      mountResult = await mountRemoteStorage(id);
+    }
+    res.status(201).json({
+      ok: true,
+      storage: listRemoteStorages().find((x) => x.id === id),
+      mountResult
+    });
+  });
+
+  router.post('/remote-storage/:id/mount', requireRole('admin', 'operator'), async (req, res) => {
+    try {
+      const result = await mountRemoteStorage(String(req.params.id));
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/remote-storage/:id/unmount', requireRole('admin', 'operator'), async (req, res) => {
+    try {
+      const result = await unmountRemoteStorage(String(req.params.id));
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/remote-storage/:id/browse', (req, res) => {
+    try {
+      const sub = String(req.query.sub || '');
+      const result = browseMountedStorage(String(req.params.id), sub);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: (err as Error).message });
+    }
+  });
+
+  router.delete('/remote-storage/:id', requireRole('admin', 'operator'), async (req, res) => {
+    const id = String(req.params.id);
+    const rec = getRemoteStorageById(id);
+    if (rec) {
+      await unmountRemoteStorage(id).catch(() => {});
+      db.prepare('DELETE FROM remote_storages WHERE id = ?').run(id);
+      logAudit(req.auth!.username, 'DELETE_REMOTE_SSH', rec.name, rec.host, req.ip || '');
+    }
+    res.json({ ok: true });
   });
 
   return router;

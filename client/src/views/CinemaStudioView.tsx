@@ -98,7 +98,7 @@ const DEFAULT_STAGES = [
 export const CinemaStudioView: React.FC<Props> = ({ channels, media, onRefresh, onToast }) => {
   const cinemaChannels = useMemo(() => channels.filter((c) => c.mode === 'playout'), [channels]);
   const [selectedId, setSelectedId] = useState('');
-  const [subTab, setSubTab] = useState<'network' | 'render' | 'overlay' | 'editor' | 'program'>('network');
+  const [subTab, setSubTab] = useState<'network' | 'remote' | 'render' | 'overlay' | 'editor' | 'program'>('network');
 
   const [presets, setPresets] = useState<CinemaPreset[]>([]);
   const [templates, setTemplates] = useState<CinemaTemplate[]>([]);
@@ -176,6 +176,27 @@ export const CinemaStudioView: React.FC<Props> = ({ channels, media, onRefresh, 
   const [newPkgName, setNewPkgName] = useState('');
   const [renamePkgName, setRenamePkgName] = useState('');
   const [customPkgChannelName, setCustomPkgChannelName] = useState('');
+
+  // Remote Ubuntu SSH / SSHFS Zero-Disk Storage state
+  const [remoteList, setRemoteList] = useState<
+    { id: string; name: string; host: string; port: number; username: string; auth_type: string; remote_path: string; mount_path: string; status: string; last_error: string }[]
+  >([]);
+  const [sshName, setSshName] = useState('');
+  const [sshHost, setSshHost] = useState('');
+  const [sshPort, setSshPort] = useState(22);
+  const [sshUser, setSshUser] = useState('root');
+  const [sshAuthType, setSshAuthType] = useState<'password' | 'key'>('password');
+  const [sshSecret, setSshSecret] = useState('');
+  const [sshRemotePath, setSshRemotePath] = useState('/home/movies');
+  const [browseInfo, setBrowseInfo] = useState<{
+    storageId: string;
+    currentPath: string;
+    subPath: string;
+    folders: { name: string; fullPath: string }[];
+    videoCount: number;
+    logoFound: boolean;
+  } | null>(null);
+
   const [benchmark, setBenchmark] = useState<{
     cpuCores: number;
     totalRamGb: number;
@@ -188,16 +209,18 @@ export const CinemaStudioView: React.FC<Props> = ({ channels, media, onRefresh, 
 
   const loadMeta = async (chId?: string) => {
     try {
-      const [p, t, a, pkgs] = await Promise.all([
+      const [p, t, a, pkgs, rems] = await Promise.all([
         cinemaReq<CinemaPreset[]>('/api/cinema/presets'),
         cinemaReq<CinemaTemplate[]>('/api/cinema/templates'),
         cinemaReq<RenderedAsset[]>(`/api/cinema/assets${chId ? `?channelId=${chId}` : ''}`),
-        api.getPackages()
+        api.getPackages(),
+        cinemaReq<typeof remoteList>('/api/cinema/remote-storage')
       ]);
       setPresets(p);
       setTemplates(t);
       setAssets(a);
       setPackagesList(pkgs);
+      setRemoteList(rems);
       if (!activePkgId && pkgs[0]) {
         setActivePkgId(pkgs[0].id);
         setRenamePkgName(pkgs[0].name);
@@ -475,7 +498,8 @@ export const CinemaStudioView: React.FC<Props> = ({ channels, media, onRefresh, 
         {/* Sub-Tabs */}
         <div className="flex flex-wrap gap-2 mt-4 pt-3.5 border-t border-white/10">
           {[
-            { id: 'network', label: 'شبكة القنوات ودورة الـ 12 مرحلة', icon: Tv },
+            { id: 'network', label: 'الباقات والقنوات والفولدر السريع', icon: Tv },
+            { id: 'remote', label: '🔗 سيرفرات Ubuntu SSH (مساحة 0 MB)', icon: Cpu },
             { id: 'render', label: 'مولّد الإعلانات والقادم وجدول البث', icon: Wand2 },
             { id: 'overlay', label: 'بطاقة "بعد قليل" + الصوت والترجمة', icon: Subtitles },
             { id: 'editor', label: 'المحرر المرئي للقوالب', icon: Layers },
@@ -941,6 +965,250 @@ export const CinemaStudioView: React.FC<Props> = ({ channels, media, onRefresh, 
               </>
             )}
           </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 1.5: REMOTE UBUNTU SSH / SSHFS ZERO-DISK STORAGE SERVERS */}
+      {subTab === 'remote' && (
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 text-xs">
+          {/* Add Remote Ubuntu SSH Server Form */}
+          <div className="xl:col-span-5 studio-glass rounded-2xl p-5 space-y-3 border-emerald-500/35">
+            <h3 className="text-sm font-black text-emerald-300">
+              🔗 إضافة سيرفر أوبنتو خارجي بـ SSH (بث مباشر بصفر مساحة محلية!)
+            </h3>
+            <p className="text-[11px] text-slate-300">
+              يربط مسار الأفلام من أي سيرفر أوبنتو تاني عبر <strong>SSHFS مشفّر</strong> بدون ما ينسخ ولا ميجا واحدة على هارد سيرفرك الأساسي!
+            </p>
+
+            <input
+              value={sshName}
+              onChange={(e) => setSshName(e.target.value)}
+              placeholder="اسم السيرفر مثلاً: VOD Storage 1"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white font-bold"
+            />
+            <div className="grid grid-cols-3 gap-2">
+              <input
+                dir="ltr"
+                value={sshHost}
+                onChange={(e) => setSshHost(e.target.value)}
+                placeholder="IP السيرفر البعيد"
+                className="col-span-2 rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-white"
+              />
+              <input
+                dir="ltr"
+                type="number"
+                value={sshPort}
+                onChange={(e) => setSshPort(Number(e.target.value) || 22)}
+                placeholder="22"
+                className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-white text-center"
+              />
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <input
+                dir="ltr"
+                value={sshUser}
+                onChange={(e) => setSshUser(e.target.value)}
+                placeholder="Username (مثلاً root)"
+                className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-white"
+              />
+              <select
+                value={sshAuthType}
+                onChange={(e) => setSshAuthType(e.target.value as 'password' | 'key')}
+                className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-white font-bold"
+              >
+                <option value="password">كلمة مرور (Password)</option>
+                <option value="key">مفتاح خاص (SSH Key)</option>
+              </select>
+            </div>
+            {sshAuthType === 'password' ? (
+              <input
+                dir="ltr"
+                type="password"
+                value={sshSecret}
+                onChange={(e) => setSshSecret(e.target.value)}
+                placeholder="SSH Password (يُحفظ مشفراً بـ AES-256)"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-white"
+              />
+            ) : (
+              <textarea
+                dir="ltr"
+                rows={3}
+                value={sshSecret}
+                onChange={(e) => setSshSecret(e.target.value)}
+                placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
+                className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-[11px] text-white"
+              />
+            )}
+            <input
+              dir="ltr"
+              value={sshRemotePath}
+              onChange={(e) => setSshRemotePath(e.target.value)}
+              placeholder="مسار الأفلام على السيرفر التاني مثلاً: /home/vod/movies"
+              className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 font-mono text-white"
+            />
+            <button
+              disabled={busy === 'add-ssh'}
+              onClick={async () => {
+                setBusy('add-ssh');
+                try {
+                  const r = await cinemaReq<{ mountResult?: { ok: boolean; message: string } }>('/api/cinema/remote-storage', {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      name: sshName,
+                      host: sshHost,
+                      port: sshPort,
+                      username: sshUser,
+                      auth_type: sshAuthType,
+                      secret: sshSecret,
+                      remote_path: sshRemotePath,
+                      mountNow: true
+                    })
+                  });
+                  onToast(r.mountResult?.message || 'تم إضافة السيرفر البعيد بنجاح!', r.mountResult?.ok === false ? 'err' : 'ok');
+                  setSshName('');
+                  setSshHost('');
+                  setSshSecret('');
+                  await loadMeta(selected?.id);
+                } catch (err) {
+                  onToast((err as Error).message, 'err');
+                } finally {
+                  setBusy('');
+                }
+              }}
+              className="w-full rounded-xl bg-emerald-600 hover:bg-emerald-500 py-2.5 font-black text-white transition disabled:opacity-50"
+            >
+              {busy === 'add-ssh' ? 'جاري الربط عبر SSHFS...' : '🔗 إضافة وربط السيرفر البعيد الآن'}
+            </button>
+          </div>
+
+          {/* Connected Remote Servers List + Interactive Remote Subfolder Browser */}
+          <div className="xl:col-span-7 space-y-4">
+            <div className="studio-glass rounded-2xl p-5 space-y-3 border-slate-800">
+              <h3 className="text-sm font-black text-white">السيرفرات البعيدة المربوطة ({remoteList.length})</h3>
+              {remoteList.length === 0 ? (
+                <p className="text-slate-400">لم تتم إضافة أي سيرفرات SSH بعيدة بعد.</p>
+              ) : (
+                <div className="space-y-2.5">
+                  {remoteList.map((r) => (
+                    <div key={r.id} className="rounded-xl bg-slate-950 border border-slate-800 p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="font-black text-white text-sm">{r.name}</span>
+                          <span className="mr-2 font-mono text-[11px] text-slate-400" dir="ltr">
+                            {r.username}@{r.host}:{r.port} ➔ {r.remote_path}
+                          </span>
+                        </div>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${
+                            r.status === 'mounted'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : r.status === 'error'
+                                ? 'bg-red-500/20 text-red-300 border border-red-500/40'
+                                : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {r.status === 'mounted' ? '● متصل (0 MB محلي)' : r.status === 'error' ? 'خطأ اتصال' : 'مفصول'}
+                        </span>
+                      </div>
+                      {r.last_error && <p className="text-[11px] text-amber-300">{r.last_error}</p>}
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <button
+                          onClick={async () => {
+                            const res = await cinemaReq<{ ok: boolean; message: string }>(`/api/cinema/remote-storage/${r.id}/mount`, { method: 'POST' });
+                            onToast(res.message, res.ok ? 'ok' : 'err');
+                            loadMeta(selected?.id);
+                          }}
+                          className="rounded-lg bg-emerald-600/20 hover:bg-emerald-600 border border-emerald-500/40 px-2.5 py-1 font-bold text-emerald-200 hover:text-white"
+                        >
+                          🔗 ربط (Mount)
+                        </button>
+                        <button
+                          onClick={async () => {
+                            const res = await cinemaReq<{ message: string }>(`/api/cinema/remote-storage/${r.id}/unmount`, { method: 'POST' });
+                            onToast(res.message);
+                            loadMeta(selected?.id);
+                          }}
+                          className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1 font-bold text-slate-300"
+                        >
+                          ⏏️ فصل
+                        </button>
+                        <button
+                          onClick={async () => {
+                            const info = await cinemaReq<typeof browseInfo>(`/api/cinema/remote-storage/${r.id}/browse`);
+                            if (info) setBrowseInfo({ ...info, storageId: r.id });
+                          }}
+                          className="rounded-lg bg-indigo-600 hover:bg-indigo-500 px-2.5 py-1 font-bold text-white"
+                        >
+                          📂 تصفح الفولدرات
+                        </button>
+                        <button
+                          onClick={() => {
+                            setFolderPathInput(r.mount_path);
+                            setFolderChName(r.name);
+                            setSubTab('network');
+                            onToast('تم وضع مسار السيرفر البعيد في "اصنع قناة من فولدر واحد" — اضغط أنشئ القناة الآن!');
+                          }}
+                          className="rounded-lg bg-amber-500 hover:bg-amber-400 px-2.5 py-1 font-black text-slate-950"
+                        >
+                          🚀 اصنع قناة منه
+                        </button>
+                        <button
+                          onClick={async () => {
+                            await cinemaReq(`/api/cinema/remote-storage/${r.id}`, { method: 'DELETE' });
+                            onToast(`تم حذف ${r.name}`);
+                            loadMeta(selected?.id);
+                          }}
+                          className="rounded-lg bg-red-950 hover:bg-red-700 px-2.5 py-1 font-bold text-red-300 mr-auto"
+                        >
+                          حذف
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {browseInfo && (
+              <div className="studio-glass rounded-2xl p-4 space-y-2.5 border-indigo-500/40">
+                <div className="flex items-center justify-between">
+                  <span className="font-black text-indigo-300 font-mono" dir="ltr">
+                    📂 {browseInfo.currentPath} ({browseInfo.videoCount} فيديو{browseInfo.logoFound ? ' • لوجو ✓' : ''})
+                  </span>
+                  <button
+                    onClick={() => {
+                      setFolderPathInput(browseInfo.currentPath);
+                      setSubTab('network');
+                      onToast('تم اختيار هذا الفولدر البعيد لإنشاء قناة مباشرة بدون نسخ!');
+                    }}
+                    className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 font-black text-slate-950"
+                  >
+                    🚀 استخدم هذا الفولدر لقناة
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {browseInfo.folders.map((f) => (
+                    <button
+                      key={f.fullPath}
+                      onClick={async () => {
+                        const nextSub = browseInfo.subPath ? `${browseInfo.subPath}/${f.name}` : f.name;
+                        const next = await cinemaReq<typeof browseInfo>(
+                          `/api/cinema/remote-storage/${browseInfo.storageId}/browse?sub=${encodeURIComponent(nextSub)}`
+                        );
+                        if (next) setBrowseInfo({ ...next, storageId: browseInfo.storageId });
+                      }}
+                      className="rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 px-3 py-1.5 font-bold text-slate-200"
+                    >
+                      📁 {f.name}
+                    </button>
+                  ))}
+                  {browseInfo.folders.length === 0 && (
+                    <span className="text-slate-400">لا توجد فولدرات فرعية داخل هذا المسار.</span>
+                  )}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}

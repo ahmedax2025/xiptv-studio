@@ -67,7 +67,7 @@ fi
 # 3. Install ONLY missing packages (NEVER installs/restarts nginx or reboots!)
 apt-get update -y -qq
 MISSING_PKGS=()
-for pkg in curl ca-certificates gnupg git rsync ffmpeg fonts-dejavu-core fonts-noto-core; do
+for pkg in curl ca-certificates gnupg git rsync ffmpeg sshfs fuse3 fonts-dejavu-core fonts-noto-core; do
   dpkg -s "${pkg}" >/dev/null 2>&1 || MISSING_PKGS+=("${pkg}")
 done
 if [[ ${#MISSING_PKGS[@]} -gt 0 ]]; then

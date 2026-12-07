@@ -10,6 +10,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { WebSocketServer } from 'ws';
 import { analyzeAutoSync } from './autoSync.js';
 import { createCinemaRouter } from './cinemaRoutes.js';
+import { autoMountAllOnBoot } from './remoteStorage.js';
 import { detectChannelWatermark } from './logoDetector.js';
 import {
   createChannelBackup,
@@ -1586,6 +1587,7 @@ playoutManager.on('state', (state) => broadcastWs({ type: 'state', data: state }
 playoutManager.on('log', (entry) => broadcastWs({ type: 'log', data: entry }));
 
 recoveryEngine.start();
+autoMountAllOnBoot().catch(() => {});
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n🎬 XIPTV STUDIO Enterprise v2.0 running on http://0.0.0.0:${PORT}`);

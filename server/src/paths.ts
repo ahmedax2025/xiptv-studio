@@ -21,6 +21,7 @@ export const BACKUPS_DIR = path.join(STORAGE_DIR, 'backups');
 export const CINEMA_CACHE_DIR = path.join(STORAGE_DIR, 'cinema_cache');
 export const UPLOADS_SUBTITLES_DIR = path.join(STORAGE_DIR, 'uploads', 'subtitles');
 export const UPLOADS_AUDIO_DIR = path.join(STORAGE_DIR, 'uploads', 'audio');
+export const REMOTE_MOUNTS_DIR = path.join(STORAGE_DIR, 'remote_mounts');
 
 export function ensureStorageDirs(): void {
   for (const dir of [
@@ -34,7 +35,8 @@ export function ensureStorageDirs(): void {
     SAMPLE_DIR,
     PREPROCESSED_DIR,
     BACKUPS_DIR,
-    CINEMA_CACHE_DIR
+    CINEMA_CACHE_DIR,
+    REMOTE_MOUNTS_DIR
   ]) {
     fs.mkdirSync(dir, { recursive: true });
   }
