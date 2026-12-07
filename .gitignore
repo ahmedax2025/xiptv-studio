@@ -1,0 +1,30 @@
+# Dependencies
+node_modules/
+server/node_modules/
+client/node_modules/
+
+# Build outputs (rebuilt cleanly on install)
+server/dist/
+client/dist/
+
+# Runtime storage, DB, HLS segments, cache & user uploads
+storage/*
+!storage/uploads/
+storage/uploads/*
+!storage/uploads/logos/
+storage/uploads/logos/*
+!storage/uploads/logos/xiptv-server-logo.png
+!storage/uploads/logos/xsport-*.png
+
+# Unrelated folders & local Windows maintenance scripts
+android-player/
+Fix-*.bat
+Fix-*.ps1
+maintenance_log.txt
+eng.traineddata
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db
+.env

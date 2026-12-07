@@ -1,0 +1,100 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #080a0f;
+    color: #f1f5f9;
+    font-family: 'Cairo', 'Inter', system-ui, sans-serif;
+    transition: background-color 0.2s ease, color 0.2s ease;
+  }
+
+  html.light body {
+    background-color: #f1f5f9;
+    color: #0f172a;
+  }
+
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track {
+    background: #0b0e16;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: #232d42;
+    border-radius: 999px;
+  }
+}
+
+.studio-glass {
+  background: linear-gradient(180deg, rgba(21, 27, 40, 0.94) 0%, rgba(14, 18, 28, 0.96) 100%);
+  border: 1px solid rgba(51, 65, 85, 0.48);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.72);
+}
+
+html.light .studio-glass {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(248, 250, 252, 0.98) 100%);
+  border: 1px solid rgba(203, 213, 225, 0.9);
+  box-shadow: 0 8px 24px -10px rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+
+html.light .studio-glass .text-white {
+  color: #0f172a;
+}
+html.light .studio-glass .text-slate-300,
+html.light .studio-glass .text-slate-400 {
+  color: #475569;
+}
+html.light .studio-glass input,
+html.light .studio-glass select,
+html.light .studio-glass textarea {
+  background-color: #f8fafc !important;
+  color: #0f172a !important;
+  border-color: #cbd5e1 !important;
+}
+
+.studio-glow-red {
+  box-shadow: 0 0 18px rgba(239, 68, 68, 0.35);
+}
+
+.studio-glow-indigo {
+  box-shadow: 0 0 24px rgba(99, 102, 241, 0.25);
+}
+
+.broadcast-grid-bg {
+  background-image:
+    linear-gradient(to right, rgba(99, 102, 241, 0.06) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(99, 102, 241, 0.06) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+@keyframes marqueeRtl {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes marqueeSmooth {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.animate-marquee-rtl {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+  animation: marqueeSmooth 78s linear infinite;
+}
+.animate-marquee-rtl:hover {
+  animation-play-state: paused;
+}

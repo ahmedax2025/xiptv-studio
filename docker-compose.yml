@@ -1,0 +1,23 @@
+services:
+  xiptv:
+    build: .
+    container_name: xiptv-studio
+    restart: unless-stopped
+    ports:
+      - "8444:8444"
+    environment:
+      - PORT=8444
+      - XIPTV_STORAGE_DIR=/app/storage
+      # - PUBLIC_URL=http://YOUR_VPS_IP:8444
+      # - XIPTV_SECRET=CHANGE_THIS_TO_A_STRONG_SECRET
+    volumes:
+      - ./storage:/app/storage
+
+  mediamtx:
+    image: bluenviron/mediamtx:latest
+    container_name: xiptv-mediamtx
+    restart: unless-stopped
+    ports:
+      - "1935:1935"
+      - "8888:8888"
+      - "8890:8890/udp"
