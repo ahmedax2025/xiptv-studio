@@ -463,6 +463,7 @@ class MultiViewEngine extends EventEmitter {
 
     let errTail = '';
     proc.stderr?.on('data', (chunk: Buffer) => {
+      if (this.procs.get(config.id) !== proc || state.status === 'offline') return;
       const txt = chunk.toString();
       const nonStats = txt.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('frame='));
       if (nonStats.length > 0) errTail = nonStats.slice(-2).join(' | ');
@@ -517,12 +518,26 @@ class MultiViewEngine extends EventEmitter {
     }
     const proc = this.procs.get(id);
     if (proc) {
+      this.procs.delete(id);
+      try {
+        proc.stderr?.removeAllListeners('data');
+      } catch {
+        // ignore
+      }
       try {
         proc.kill('SIGTERM');
       } catch {
         // ignore
       }
-      this.procs.delete(id);
+      setTimeout(() => {
+        try {
+          if (proc.exitCode === null && proc.signalCode === null) {
+            proc.kill('SIGKILL');
+          }
+        } catch {
+          // ignore
+        }
+      }, 600);
     }
     const st = this.states.get(id);
     if (st) {

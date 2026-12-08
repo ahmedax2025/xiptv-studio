@@ -128,6 +128,23 @@ class ChannelRunner {
       this.reconnectTimer = null;
     }
     this.stopSync();
+    // Clean stale HLS playlist/segments so players stop immediately
+    if (this.state.slug) {
+      const hlsDir = path.join(HLS_DIR, this.state.slug);
+      try {
+        if (fs.existsSync(hlsDir)) {
+          for (const f of fs.readdirSync(hlsDir)) {
+            try {
+              fs.unlinkSync(path.join(hlsDir, f));
+            } catch {
+              // ignore locked file
+            }
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
     this.state.status = 'offline';
     this.state.currentTitle = 'متوقف';
     this.state.nextTitle = '-';
@@ -451,20 +468,29 @@ class ChannelRunner {
 
   private stopSync(): void {
     if (this.process) {
+      const proc = this.process;
+      this.process = null;
       try {
-        this.process.kill('SIGTERM');
+        proc.stderr?.removeAllListeners('data');
       } catch {
         // ignore
       }
-      const proc = this.process;
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
       setTimeout(() => {
         try {
-          if (!proc.killed) proc.kill('SIGKILL');
+          // NOTE: proc.killed turns true immediately on SIGTERM even if FFmpeg ignores it!
+          // Always check exitCode === null && signalCode === null before sending SIGKILL.
+          if (proc.exitCode === null && proc.signalCode === null) {
+            proc.kill('SIGKILL');
+          }
         } catch {
           // ignore
         }
-      }, 1200);
-      this.process = null;
+      }, 600);
     }
   }
 
@@ -1005,18 +1031,38 @@ class ChannelRunner {
     this.state.audioDelayMs = delayMs;
     this.emitState();
 
-    const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-stats'];
+    const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-stats', '-fflags', '+genpts+discardcorrupt'];
 
+    // Input 0: Foreign Video Stream (Large 4096 thread_queue_size prevents blocking/stuttering during Time-Shift offset!)
+    args.push('-thread_queue_size', '4096');
     if (isVideoRemote) {
-      args.push('-user_agent', 'VLC/3.0.20 LibVLC/3.0.20', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5');
+      args.push(
+        '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
+        '-rw_timeout', '15000000',
+        '-reconnect', '1',
+        '-reconnect_at_eof', '1',
+        '-reconnect_streamed', '1',
+        '-reconnect_on_network_error', '1',
+        '-reconnect_delay_max', '5'
+      );
     } else {
       args.push('-re', '-stream_loop', '-1');
     }
     if (delayMs < 0) args.push('-itsoffset', delaySec.toFixed(3));
     args.push('-i', channel.ts_video_url.trim());
 
+    // Input 1: Arabic Commentary / Radio Audio Stream (Large 4096 thread_queue_size prevents audio buffer starvation!)
+    args.push('-thread_queue_size', '4096');
     if (isAudioRemote) {
-      args.push('-user_agent', 'VLC/3.0.20 LibVLC/3.0.20', '-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5');
+      args.push(
+        '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
+        '-rw_timeout', '15000000',
+        '-reconnect', '1',
+        '-reconnect_at_eof', '1',
+        '-reconnect_streamed', '1',
+        '-reconnect_on_network_error', '1',
+        '-reconnect_delay_max', '5'
+      );
     } else {
       args.push('-re', '-stream_loop', '-1');
     }
@@ -1028,10 +1074,20 @@ class ChannelRunner {
 
     const audioFilter =
       channel.ts_keep_orig_audio === 1
-        ? `[0:a]aresample=48000:async=1,volume=${origVol}[aorig];[1:a]aresample=48000:async=1,volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=first:dropout_transition=2[aout]`
-        : `[1:a]aresample=48000:async=1,volume=${commVol}[aout]`;
+        ? `[0:a]aresample=48000:async=1:first_pts=0,volume=${origVol}[aorig];[1:a]aresample=48000:async=1:first_pts=0,volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=first:dropout_transition=2[aout]`
+        : `[1:a]aresample=48000:async=1:first_pts=0,volume=${commVol}[aout]`;
 
     const isVideoCopy = channel.video_codec === 'copy' || channel.quality_preset === 'stream_copy';
+    const tsHlsOutput = [
+      '-max_muxing_queue_size', '4096',
+      '-avoid_negative_ts', 'make_zero',
+      '-f', 'hls',
+      '-hls_time', '4',
+      '-hls_list_size', '10',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
+      '-hls_segment_filename', path.join(hlsChannelDir, 'seg_%05d.ts'),
+      path.join(hlsChannelDir, 'index.m3u8')
+    ];
 
     if (isVideoCopy && !channel.abr_enabled) {
       // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes synced Arabic audio!
@@ -1039,7 +1095,7 @@ class ChannelRunner {
       args.push('-map', '0:v:0', '-map', '[aout]');
       args.push('-c:v', 'copy');
       args.push('-c:a', 'aac', '-b:a', channel.audio_bitrate || '192k', '-ar', '48000', '-ac', '2');
-      args.push(...this.buildOutputArgs(channel, hlsChannelDir, false));
+      args.push(...tsHlsOutput);
       this.manager.log(
         this.channelId,
         'info',
@@ -1058,15 +1114,15 @@ class ChannelRunner {
       const abrGraph = `${videoFilter};${audioFilter};[aout]asplit=2[a0][a1];[vout]split=2[v0in][v1in];[v0in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v0];[v1in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v1]`;
       const gop = String((channel.fps || 25) * 2);
       args.push(
-        '-fflags', '+genpts+discardcorrupt',
-        '-max_muxing_queue_size', '1024',
+        '-max_muxing_queue_size', '4096',
+        '-avoid_negative_ts', 'make_zero',
         '-filter_complex', abrGraph,
         '-map', '[v0]', '-map', '[a0]',
         '-map', '[v1]', '-map', '[a1]',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop,
         '-b:v:0', '2200k', '-b:v:1', '1000k',
         '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-        '-f', 'hls', '-hls_time', '3', '-hls_list_size', '10',
+        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10',
         '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
         '-master_pl_name', 'index.m3u8',
         '-var_stream_map', 'v:0,a:0,name:720p v:1,a:1,name:480p',
@@ -1087,7 +1143,7 @@ class ChannelRunner {
       args.push('-map', '[vout]', '-map', '[aout]');
       args.push(...this.getVideoEncoderArgs(channel));
       args.push('-c:a', 'aac', '-b:a', channel.audio_bitrate || '192k', '-ar', '48000', '-ac', '2');
-      args.push(...this.buildOutputArgs(channel, hlsChannelDir, false));
+      args.push(...tsHlsOutput);
       this.manager.log(
         this.channelId,
         'info',
@@ -1116,6 +1172,7 @@ class ChannelRunner {
     let stderrBuf = '';
 
     proc.stderr?.on('data', (chunk: Buffer) => {
+      if (this.stopped || this.process !== proc) return;
       const text = chunk.toString();
       stderrBuf += text;
 
@@ -1144,6 +1201,7 @@ class ChannelRunner {
     });
 
     proc.on('error', (err) => {
+      if (this.stopped || this.process !== proc) return;
       this.state.status = 'error';
       this.state.errorMessage = `فشل تشغيل FFmpeg: ${err.message}`;
       this.emitState();

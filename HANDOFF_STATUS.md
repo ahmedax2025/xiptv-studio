@@ -1,12 +1,15 @@
 # XIPTV STUDIO — Complete Project Handoff (Latest State)
 
-**Last Updated**: 2026-12-07 01:48 Cairo
+**Last Updated**: 2026-12-08 02:00 Cairo
 **Primary Workspace**: `C:\Users\ahmed\athr`
 **Mirrored Windows Release**: `F:\X STUDIO`
 **Default Port**: `8444` (`http://localhost:8444`)
 **Default Login**: `admin` / `xiptv2026`
 
-## Latest Session Additions (00:00–01:48)
+## Latest Session Additions (00:00–02:00)
+- **Time-Shift Anti-Stutter + Instant Stop/SIGKILL Fix (`server/src/playoutEngine.ts`, `server/src/multiviewEngine.ts`)**:
+  - **Time-Shift Anti-Stutter**: Added `-fflags +genpts+discardcorrupt`, `-thread_queue_size 4096` on BOTH Video & Audio inputs (fixes `-itsoffset` queue starvation), `-rw_timeout 15000000 -reconnect_at_eof 1 -reconnect_on_network_error 1`, `aresample=48000:async=1:first_pts=0`, `-max_muxing_queue_size 4096 -avoid_negative_ts make_zero`, and `-hls_time 4 -hls_list_size 10` across Stream Copy, ABR, and Single-Quality modes.
+  - **Linux Instant Stop Fix**: Fixed two Node.js/Linux bugs where clicking Stop left FFmpeg running or flipped status back to `ON AIR` — (1) detached `stderr` listeners + guarded with `if (this.stopped || this.process !== proc) return;` so dying FFmpeg stderr lines can never flip status back to `'live'`, (2) fixed `SIGKILL` escalation to check `proc.exitCode === null && proc.signalCode === null` instead of `!proc.killed` (since `proc.killed` becomes `true` immediately on `SIGTERM` even if FFmpeg ignores it!), and (3) cleaned stale HLS segments on `stop()`.
 - **XIPTV CINEMA STUDIO — ULTIMATE BROADCAST EDITION (`cinemaRenderEngine.ts`, `cinemaRoutes.ts`, `CinemaStudioView.tsx`, `playoutEngine.ts`)**:
   - **10 Official Cinema Network Presets** (`XCINEMA 1`, `XCINEMA 2`, `XCINEMA ACTION`, `XCINEMA HORROR`, `XCINEMA COMEDY`, `XCINEMA ARABIC`, `XCINEMA CLASSIC`, `XCINEMA FAMILY`, `XCINEMA SERIES`, `XCINEMA PREMIERE`) + 1-click Turnkey Demo Cinema Channel (`XCINEMA PREMIERE`) with 3 licensed demo movies + official XIPTV logo + full rendered graphics pack.
   - **Real Automated 12-Stage Cinema Broadcast Cycle** (`Ident -> Bumper -> Auto Promo -> Coming Next -> On-Air Schedule -> Now Showing -> Next Movie`) with **SHA-256 Smart Render Cache** (`/cinema-cache/*.mp4`), **8 Cinema Templates** (`Hollywood Premiere`, `Red Carpet`, `Dark Cinema`, `Action Edition`, `Horror Edition`, `Arabic Cinema`, `Luxury Metallic`, `Minimal Cinema`), and **Live / Saved (Stream Copy) / Hybrid** modes.
