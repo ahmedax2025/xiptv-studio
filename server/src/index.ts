@@ -1016,42 +1016,105 @@ app.post('/api/media/url', requireRole('admin', 'operator'), async (req, res) =>
 });
 
 app.post('/api/media/scan-folder', requireRole('admin', 'operator'), async (req, res) => {
-  const folderPath = String(req.body?.folderPath || '').trim();
-  if (!folderPath || !fs.existsSync(folderPath)) {
-    return res.status(400).json({ error: 'المسار غير موجود على السيرفر' });
+  try {
+    const folderPath = String(req.body?.folderPath || '').trim().replace(/^["']|["']$/g, '');
+    if (!folderPath || !fs.existsSync(folderPath)) {
+      return res.status(400).json({ error: `المسار غير موجود على السيرفر: ${folderPath}` });
+    }
+    const allowedExt = new Set(['.mp4', '.mkv', '.mov', '.ts', '.webm', '.avi', '.m4v']);
+    const foundFiles: { name: string; fullPath: string; sizeBytes: number }[] = [];
+
+    const walk = (dir: string, depth: number) => {
+      if (depth > 3 || foundFiles.length >= 2000) return;
+      let entries: fs.Dirent[];
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true });
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (foundFiles.length >= 2000) break;
+        if (entry.name.startsWith('.')) continue;
+        const fullPath = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath, depth + 1);
+        } else if (entry.isFile() && allowedExt.has(path.extname(entry.name).toLowerCase())) {
+          let sizeBytes = 0;
+          try {
+            sizeBytes = fs.statSync(fullPath).size;
+          } catch {
+            // ignore
+          }
+          foundFiles.push({ name: entry.name, fullPath, sizeBytes });
+        }
+      }
+    };
+
+    walk(folderPath, 0);
+
+    const imported: ReturnType<typeof getMediaById>[] = [];
+    const toProbe: { id: string; fullPath: string }[] = [];
+    const now = new Date().toISOString();
+    const mediaType = String(req.body?.type || 'movie');
+    const category = String(req.body?.category || 'مجلد محلي');
+
+    for (const f of foundFiles) {
+      if (db.prepare('SELECT id FROM media_items WHERE source_path = ?').get(f.fullPath)) continue;
+      const id = uuidv4();
+      db.prepare(`
+        INSERT INTO media_items (id, title, type, source_type, source_path, duration, width, height, codec, size_bytes, thumbnail, description, category, created_at)
+        VALUES (?, ?, ?, 'local', ?, 0, 1920, 1080, 'h264', ?, '', '', ?, ?)
+      `).run(
+        id,
+        path.parse(f.name).name,
+        mediaType,
+        f.fullPath,
+        f.sizeBytes,
+        category,
+        now
+      );
+      imported.push(getMediaById(id));
+      toProbe.push({ id, fullPath: f.fullPath });
+    }
+
+    // Return immediately so large / network folders (like S:\custom) NEVER timeout with "Failed to fetch"!
+    res.json({
+      ok: true,
+      importedCount: imported.length,
+      totalFound: foundFiles.length,
+      items: imported
+    });
+
+    // Background non-blocking metadata probe & thumbnail generation
+    if (toProbe.length > 0) {
+      setImmediate(async () => {
+        for (const item of toProbe.slice(0, 100)) {
+          try {
+            const probe = await probeMedia(item.fullPath);
+            const thumb = await generateThumbnail(item.fullPath).catch(() => '');
+            db.prepare(`
+              UPDATE media_items
+              SET duration = ?, width = ?, height = ?, codec = ?, size_bytes = ?, thumbnail = CASE WHEN ? != '' THEN ? ELSE thumbnail END
+              WHERE id = ?
+            `).run(
+              probe.duration || 0,
+              probe.width || 1920,
+              probe.height || 1080,
+              probe.codec || 'h264',
+              probe.sizeBytes || 0,
+              thumb,
+              thumb,
+              item.id
+            );
+          } catch {
+            // ignore individual probe failures
+          }
+        }
+      });
+    }
+  } catch (err) {
+    res.status(500).json({ error: `فشل مسح المجلد: ${(err as Error).message}` });
   }
-  const allowedExt = new Set(['.mp4', '.mkv', '.mov', '.ts', '.webm', '.avi', '.m4v']);
-  const files = fs.readdirSync(folderPath);
-  const imported = [];
-  const now = new Date().toISOString();
-  for (const name of files) {
-    if (!allowedExt.has(path.extname(name).toLowerCase())) continue;
-    const fullPath = path.join(folderPath, name);
-    if (!fs.statSync(fullPath).isFile()) continue;
-    if (db.prepare('SELECT id FROM media_items WHERE source_path = ?').get(fullPath)) continue;
-    const probe = await probeMedia(fullPath);
-    const thumb = await generateThumbnail(fullPath);
-    const id = uuidv4();
-    db.prepare(`
-      INSERT INTO media_items (id, title, type, source_type, source_path, duration, width, height, codec, size_bytes, thumbnail, description, category, created_at)
-      VALUES (?, ?, ?, 'local', ?, ?, ?, ?, ?, ?, ?, '', ?, ?)
-    `).run(
-      id,
-      path.parse(name).name,
-      String(req.body?.type || 'movie'),
-      fullPath,
-      probe.duration,
-      probe.width,
-      probe.height,
-      probe.codec,
-      probe.sizeBytes,
-      thumb,
-      String(req.body?.category || 'مجلد محلي'),
-      now
-    );
-    imported.push(getMediaById(id));
-  }
-  res.json({ ok: true, importedCount: imported.length, items: imported });
 });
 
 app.post('/api/media/bulk-import', requireRole('admin', 'operator'), async (req, res) => {
