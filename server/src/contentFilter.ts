@@ -686,15 +686,66 @@ export interface GeminiScanStats {
   lastError: string;
 }
 
+let cachedGeminiModels: string[] = [];
+
 /**
- * Live Gemini API Key Test (verifies key works with gemini-2.0-flash / gemini-2.5-flash!)
+ * Dynamically discovers LIVE available Vision-capable Flash models from Google's own /v1beta/models API!
+ * Never breaks with 404 when Google deprecates older model IDs!
+ */
+async function discoverGeminiModels(apiKey: string): Promise<string[]> {
+  try {
+    const resp = await fetch(
+      `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`,
+      { signal: AbortSignal.timeout(10000) }
+    );
+    if (resp.ok) {
+      const json = (await resp.json()) as {
+        models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+      };
+      const all = (json.models || [])
+        .filter((m) => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map((m) => String(m.name || '').replace(/^models\//, ''))
+        .filter((n) => n.startsWith('gemini-') && !n.includes('embedding') && !n.includes('tts') && !n.includes('audio') && !n.includes('image-gen'));
+
+      // Prefer newest Flash models (3.x -> 2.5 -> flash-latest -> others)
+      const scored = all.sort((a, b) => {
+        const rank = (s: string) => {
+          if (s.includes('flash') && !s.includes('thinking') && !s.includes('exp')) {
+            if (s.includes('2.5-flash') && !s.includes('lite')) return 100;
+            if (s.includes('3') && s.includes('flash')) return 95;
+            if (s.includes('flash-latest')) return 90;
+            if (s.includes('2.5-flash-lite')) return 85;
+            return 75;
+          }
+          if (s.includes('pro')) return 50;
+          return 10;
+        };
+        return rank(b) - rank(a);
+      });
+      if (scored.length > 0) {
+        cachedGeminiModels = scored.slice(0, 6);
+        return cachedGeminiModels;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return cachedGeminiModels.length > 0
+    ? cachedGeminiModels
+    : ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-flash-latest'];
+}
+
+/**
+ * Live Gemini API Key Test (auto-discovers live models from Google and verifies response!)
  */
 export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
   const apiKey = (overrideKey || getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Gemini API بعد.' };
 
-  let lastErr = '';
-  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']) {
+  const models = await discoverGeminiModels(apiKey);
+  const errors: string[] = [];
+
+  for (const model of models) {
     try {
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -709,10 +760,11 @@ export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: 
         }
       );
       if (resp.ok) {
+        cachedGeminiModels = [model, ...models.filter((m) => m !== model)];
         return { ok: true, model, message: `✅ مفتاح Gemini شغّال 100% على موديل ${model}!` };
       }
       const errBody = await resp.text().catch(() => '');
-      lastErr = `${model} (${resp.status}): ${errBody.slice(0, 140)}`;
+      errors.push(`${model}(${resp.status})`);
       if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
         return { ok: false, model, message: `❌ المفتاح مرفوض (${resp.status}): ${errBody.slice(0, 140)}` };
       }
@@ -720,7 +772,7 @@ export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: 
       return { ok: false, model, message: `❌ تعذر الاتصال بـ Google AI: ${(e as Error).message}` };
     }
   }
-  return { ok: false, model: '', message: `❌ فشل الاتصال: ${lastErr}` };
+  return { ok: false, model: '', message: `❌ فشل الاتصال بالموديلات (${errors.join(', ')}) — لو الكل 429 فالمفتاح رصيده ممتلئ.` };
 }
 
 /**
@@ -777,7 +829,7 @@ async function classifyFramesWithGemini(
   if (frames.length === 0) return { hits: [], stats };
 
   const results: { sec: number; score: number; label: string }[] = [];
-  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
+  const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(apiKey);
   let activeModelIdx = 0;
 
   // 60 frames per request = only ~12 requests for a full 50-min episode (stays under Free-Tier 15 RPM -> ZERO 429 skips!)
