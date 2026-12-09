@@ -247,7 +247,69 @@ export const api = {
     request<{ ok: boolean; restoredChannels: number; restoredPackages: number }>('/api/backups/restore', {
       method: 'POST',
       body: JSON.stringify(payload)
-    })
+    }),
+
+  // AI Fast Family Content Filter
+  getContentFilterList: () =>
+    request<{
+      ai: {
+        nudenetAvailable: boolean;
+        pythonCmd: string | null;
+        geminiConfigured: boolean;
+        activeEngine: 'nudenet' | 'gemini' | 'builtin_fine';
+        activeLabel: string;
+      };
+      items: Array<
+        MediaItem & {
+          filter: {
+            status: 'unscanned' | 'clean' | 'flagged' | 'filtered';
+            sensitivity: 'low' | 'medium' | 'strict';
+            ranges: Array<{
+              id: string;
+              startSec: number;
+              endSec: number;
+              score: number;
+              reason: string;
+              aiEngine?: string;
+              enabled: boolean;
+              previewUrl?: string;
+            }>;
+            enabledCutCount: number;
+            totalCutSec: number;
+            hasVirtualCut: boolean;
+            cleanFilePath: string;
+            scanMs: number;
+            scannedAt: string;
+          };
+        }
+      >;
+    }>('/api/content-filter/list'),
+  saveContentFilterAiConfig: (geminiApiKey: string) =>
+    request<{ ok: boolean; status: { activeEngine: string; activeLabel: string; nudenetAvailable: boolean; geminiConfigured: boolean } }>(
+      '/api/content-filter/ai-config',
+      { method: 'POST', body: JSON.stringify({ geminiApiKey }) }
+    ),
+  scanMediaContentFilter: (mediaId: string, sensitivity: 'low' | 'medium' | 'strict') =>
+    request<{ ok: boolean; filter: { ranges: unknown[]; scan_ms: number }; ai: { activeLabel: string } }>(
+      `/api/content-filter/scan/${mediaId}`,
+      { method: 'POST', body: JSON.stringify({ sensitivity }) }
+    ),
+  saveMediaContentFilter: (mediaId: string, ranges: unknown[], sensitivity: 'low' | 'medium' | 'strict') =>
+    request<{ ok: boolean }>(`/api/content-filter/${mediaId}`, {
+      method: 'PUT',
+      body: JSON.stringify({ ranges, sensitivity })
+    }),
+  importContentFilterTimestamps: (mediaId: string, text: string) =>
+    request<{ ok: boolean; added: number }>(`/api/content-filter/${mediaId}/import-timestamps`, {
+      method: 'POST',
+      body: JSON.stringify({ text })
+    }),
+  exportCleanMovieCopy: (mediaId: string) =>
+    request<{ ok: boolean; cleanFilePath: string; exportMs: number }>(`/api/content-filter/${mediaId}/export-clean`, {
+      method: 'POST'
+    }),
+  clearMediaContentFilter: (mediaId: string) =>
+    request<{ ok: boolean }>(`/api/content-filter/${mediaId}`, { method: 'DELETE' })
 };
 
 export function formatDuration(seconds: number): string {

@@ -10,6 +10,19 @@ import { v4 as uuidv4 } from 'uuid';
 import { WebSocketServer } from 'ws';
 import { analyzeAutoSync } from './autoSync.js';
 import { createCinemaRouter } from './cinemaRoutes.js';
+import {
+  clearMediaFilter,
+  detectAiEngineStatus,
+  ensureContentFilterTable,
+  exportCleanMovieCopy,
+  listMediaWithFilters,
+  parseManualTimestamps,
+  resetAiEngineCache,
+  saveMediaFilterRanges,
+  scanMediaFast,
+  setGeminiFilterApiKey,
+  type CutRange
+} from './contentFilter.js';
 import { autoMountAllOnBoot } from './remoteStorage.js';
 import { detectChannelWatermark } from './logoDetector.js';
 import {
@@ -80,6 +93,7 @@ import { bulkImportList, detectDuplicates, searchTmdb, validateMediaSource } fro
 
 ensureStorageDirs();
 ensureMultiViewTable();
+ensureContentFilterTable();
 ensureXSportLogos().catch(() => {});
 
 const app = express();
@@ -1609,6 +1623,83 @@ app.post('/api/backups/restore', requireRole('admin'), (req, res) => {
   } catch (err) {
     res.status(400).json({ error: (err as Error).message });
   }
+});
+
+// ============================================================
+// AI FAST FAMILY CONTENT FILTER (2-Stage 1-Sec Precision + Zero-Wait Cut)
+// ============================================================
+
+app.get('/api/content-filter/ai-status', requireRole('admin', 'operator'), (_req, res) => {
+  res.json(detectAiEngineStatus());
+});
+
+app.post('/api/content-filter/ai-config', requireRole('admin'), (req, res) => {
+  if (typeof req.body?.geminiApiKey === 'string') {
+    setGeminiFilterApiKey(req.body.geminiApiKey);
+  }
+  resetAiEngineCache();
+  res.json({ ok: true, status: detectAiEngineStatus() });
+});
+
+app.get('/api/content-filter/list', requireRole('admin', 'operator'), (_req, res) => {
+  res.json({
+    ai: detectAiEngineStatus(),
+    items: listMediaWithFilters()
+  });
+});
+
+app.post('/api/content-filter/scan/:mediaId', requireRole('admin', 'operator'), async (req, res) => {
+  try {
+    const sens = req.body?.sensitivity === 'low' || req.body?.sensitivity === 'strict' ? req.body.sensitivity : 'medium';
+    const result = await scanMediaFast(String(req.params.mediaId), sens);
+    logAudit(req.auth!.username, 'SCAN_CONTENT_FILTER', String(req.params.mediaId), `sensitivity=${sens}`, req.ip || '');
+    res.json({ ok: true, filter: result, ai: detectAiEngineStatus() });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.put('/api/content-filter/:mediaId', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const ranges = Array.isArray(req.body?.ranges) ? (req.body.ranges as CutRange[]) : [];
+    const sens = req.body?.sensitivity === 'low' || req.body?.sensitivity === 'strict' ? req.body.sensitivity : 'medium';
+    const result = saveMediaFilterRanges(String(req.params.mediaId), ranges, sens);
+    logAudit(req.auth!.username, 'SAVE_CONTENT_FILTER', String(req.params.mediaId), `ranges=${ranges.length}`, req.ip || '');
+    res.json({ ok: true, filter: result });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/content-filter/:mediaId/import-timestamps', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const raw = String(req.body?.text || '');
+    const parsed = parseManualTimestamps(raw);
+    if (parsed.length === 0) {
+      return res.status(400).json({ error: 'لم يتم العثور على توقيتات صالحة — استخدم صيغة مثل 00:14:20 - 00:15:10' });
+    }
+    const existing = listMediaWithFilters().find((m) => m.id === String(req.params.mediaId))?.filter.ranges || [];
+    const merged = [...existing, ...parsed];
+    const result = saveMediaFilterRanges(String(req.params.mediaId), merged, 'medium');
+    res.json({ ok: true, added: parsed.length, filter: result });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/content-filter/:mediaId/export-clean', requireRole('admin', 'operator'), async (req, res) => {
+  try {
+    const result = await exportCleanMovieCopy(String(req.params.mediaId));
+    logAudit(req.auth!.username, 'EXPORT_CLEAN_MOVIE', String(req.params.mediaId), result.cleanFilePath, req.ip || '');
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.delete('/api/content-filter/:mediaId', requireRole('admin', 'operator'), (req, res) => {
+  clearMediaFilter(String(req.params.mediaId));
+  res.json({ ok: true });
 });
 
 // Serve Built Frontend in Production

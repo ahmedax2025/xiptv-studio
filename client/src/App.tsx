@@ -38,8 +38,9 @@ import { IptvExportView } from './views/IptvExportView';
 import { EnterpriseSuiteView } from './views/EnterpriseSuiteView';
 import { MultiViewStudioView } from './views/MultiViewStudioView';
 import { CinemaStudioView } from './views/CinemaStudioView';
+import { ContentFilterView } from './views/ContentFilterView';
 
-type TabKey = 'mcr' | 'cinema' | 'timeshift' | 'multiview' | 'branding' | 'schedule' | 'media' | 'enterprise' | 'export';
+type TabKey = 'mcr' | 'cinema' | 'filter' | 'timeshift' | 'multiview' | 'branding' | 'schedule' | 'media' | 'enterprise' | 'export';
 
 export default function App() {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -191,6 +192,7 @@ export default function App() {
   const navItems: { key: TabKey; labelAr: string; labelEn: string; badge?: string; icon: React.ReactNode }[] = [
     { key: 'mcr', labelAr: 'لوحة التحكم وغرفة البث', labelEn: 'Dashboard & Live MCR', badge: liveCount > 0 ? `${liveCount} LIVE` : undefined, icon: <LayoutGrid className="h-4 w-4" /> },
     { key: 'cinema', labelAr: 'XIPTV CINEMA STUDIO', labelEn: 'Cinema Studio 24/7', badge: 'NEW', icon: <Film className="h-4 w-4 text-red-400" /> },
+    { key: 'filter', labelAr: 'فلترة الأفلام العائلية (AI)', labelEn: 'AI Family Filter', badge: 'AI', icon: <Shield className="h-4 w-4 text-emerald-400" /> },
     { key: 'timeshift', labelAr: 'Time-Shift والمعلق العربي', labelEn: '4K Time-Shift Sync', badge: 'OCR', icon: <Sliders className="h-4 w-4" /> },
     { key: 'multiview', labelAr: 'X SPORT MultiView (2/3/4)', labelEn: 'MultiView 2/3/4', badge: 'AUDIO', icon: <Radio className="h-4 w-4" /> },
     { key: 'branding', labelAr: 'القنوات والباقات والتايمر', labelEn: 'Channels, Logo & Timer', icon: <Layers className="h-4 w-4" /> },
@@ -339,6 +341,7 @@ export default function App() {
           {activeTab === 'cinema' && (
             <CinemaStudioView channels={channels} media={media} onRefresh={refreshAll} onToast={showToast} />
           )}
+          {activeTab === 'filter' && <ContentFilterView onToast={showToast} />}
           {activeTab === 'timeshift' && (
             <TimeShiftStudioView
               channels={channels}

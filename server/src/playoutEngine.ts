@@ -15,6 +15,7 @@ import {
   renderNowShowingVideo,
   renderOnAirScheduleVideo
 } from './cinemaRenderEngine.js';
+import { getEffectivePlayoutInput } from './contentFilter.js';
 import { FFMPEG_BIN, isEncoderWorking } from './mediaProbe.js';
 import { HLS_DIR, STORAGE_DIR } from './paths.js';
 import type { Channel, ChannelRuntimeState, MediaItem, ScheduleItem } from './types.js';
@@ -825,13 +826,23 @@ class ChannelRunner {
     this.emitState();
 
     const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-stats'];
+    const virtualCut = !isRemote ? getEffectivePlayoutInput(media.id) : null;
     if (isRemote) {
       args.push('-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '5');
     }
-    if (seekSec > 0 && !isRemote) {
+    if (seekSec > 0 && !isRemote && !virtualCut) {
       args.push('-ss', String(seekSec));
     }
-    args.push('-re', '-i', inputPath);
+    if (virtualCut) {
+      args.push('-re', '-f', 'concat', '-safe', '0', '-i', virtualCut.ffconcatPath);
+      this.manager.log(
+        this.channelId,
+        'info',
+        `🛡️ تشغيل نسخة عائلية مفلترة فورية (تخطي اللقطات المحذوفة تلقائياً بدون إعادة تشفير): ${media.title}`
+      );
+    } else {
+      args.push('-re', '-i', inputPath);
+    }
 
     if (canStreamCopy && !channel.abr_enabled) {
       // Zero-CPU Stream Copy mode (keeps original quality & bitrate)!
