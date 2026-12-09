@@ -496,8 +496,9 @@ async function classifyFramesWithNudeNet(
   onProgress?: (done: number, total: number) => void
 ): Promise<{ sec: number; score: number; label: string }[]> {
   if (frames.length === 0) return [];
-  const minConf = sensitivity === 'strict' ? 0.22 : sensitivity === 'low' ? 0.45 : 0.30;
-  const includeCovered = sensitivity === 'strict' ? '1' : '0';
+  // Lower NudeNet sensitivity (higher confidence threshold) to avoid false cuts; Gemini handles nuanced kissing/bed/semi-nude scenes!
+  const minConf = sensitivity === 'strict' ? 0.42 : sensitivity === 'low' ? 0.65 : 0.52;
+  const includeCovered = '0';
   const script = `
 import json, sys
 from nudenet import NudeDetector
@@ -839,7 +840,7 @@ async function classifyFramesWithGemini(
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are a strict Arabic Family-TV (MBC/OSN) cinema censor. Inspect EVERY numbered frame carefully. Flag EVERY frame showing ANY of the following: (1) explicit nudity or sexual acts, (2) lip-to-lip kissing OR sensual neck/shoulder kissing, (3) intimate bedroom/bed scenes (bare-shoulder or shirtless couples in bed, sensual caressing, implied sexual intimacy, passionate expressions in bed), (4) sexual lingerie/underwear/stripping/shower scenes. Do NOT flag normal clothed dialogue, action, violence, or story scenes. Return ONLY a JSON array like [{"sec": 435, "score": 97, "label": "intimate_bed"}, {"sec": 1649, "score": 98, "label": "kissing"}], or [] if clean. Frame timestamps in seconds: ' +
+          'You are an ultra-accurate, high-sensitivity Arabic Family-TV cinema censor. Inspect EVERY numbered frame very carefully and flag EVERY frame showing ANY of these 4 exact things: (1) Full nudity of a man OR a woman (label: "full_nudity"), (2) Intimate/sexual relations or bed scenes between a couple (label: "intimate_bed"), (3) ANY kissing between a man and a woman — lips, neck, or shoulder (label: "kissing"), (4) Hugging or embracing between a man and a woman when one or both are naked or semi-naked/bare-shoulders/shirtless (label: "naked_hug"). Be VERY sensitive to those 4 categories so NONE are missed, while STRICTLY IGNORING normal clothed dialogue, normal clothed hugs, fighting/action, or regular story scenes so the plot is never affected. Return ONLY a JSON array like [{"sec": 435, "score": 98, "label": "intimate_bed"}, {"sec": 1649, "score": 99, "label": "kissing"}], or [] if clean. Frame timestamps in seconds: ' +
           batch.map((f, idx) => `#${idx + 1}=${f.sec}s`).join(', ')
       }
     ];
@@ -1621,9 +1622,13 @@ async function scanAndExportSingleFile(
         aiEngine: aiStatus.activeEngine,
         reason:
           topLabel === 'kissing'
-            ? 'Gemini AI: لقطة قبلة'
+            ? 'Gemini AI: بوس بين راجل وست'
             : topLabel === 'intimate_bed'
-            ? 'Gemini AI: مشهد حميمي/سرير'
+            ? 'Gemini AI: علاقة حميمية / مشهد سرير'
+            : topLabel === 'naked_hug'
+            ? 'Gemini AI: حضن عاري أو شبه عاري'
+            : topLabel === 'full_nudity'
+            ? 'Gemini AI: عري كامل'
             : topLabel === 'subtitle_cue'
             ? 'Subtitle AI: إشارة صوتية حميمة'
             : aiStatus.activeEngine === 'nudenet'
