@@ -317,7 +317,24 @@ export const api = {
       videoCount: number;
       shortcuts: { label: string; path: string }[];
       dirs: { name: string; path: string }[];
-    }>(`/api/fs/browse${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`)
+    }>(`/api/fs/browse${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`),
+  listContentFilterFolderFiles: (inputDir: string) =>
+    request<{ ok: boolean; inputDir: string; videos: { filePath: string; fileName: string; sizeBytes: number }[] }>(
+      '/api/content-filter/folder-files',
+      { method: 'POST', body: JSON.stringify({ inputDir }) }
+    ),
+  startFolderFilterJob: (body: {
+    inputDir: string;
+    outputDir: string;
+    sensitivity: 'low' | 'medium' | 'strict';
+    selectedFiles?: string[];
+  }) =>
+    request<{ ok: boolean; job: any }>('/api/content-filter/job/start', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    }),
+  stopFolderFilterJob: () => request<{ ok: boolean; job: any }>('/api/content-filter/job/stop', { method: 'POST' }),
+  getFolderFilterJobStatus: () => request<{ ok: boolean; job: any; ai: any }>('/api/content-filter/job/status')
 };
 
 export function formatDuration(seconds: number): string {

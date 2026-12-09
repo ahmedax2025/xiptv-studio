@@ -15,12 +15,16 @@ import {
   detectAiEngineStatus,
   ensureContentFilterTable,
   exportCleanMovieCopy,
+  getFolderFilterJobStatus,
+  listFolderVideosOnly,
   listMediaWithFilters,
   parseManualTimestamps,
   resetAiEngineCache,
   saveMediaFilterRanges,
   scanMediaFast,
   setGeminiFilterApiKey,
+  startFolderFilterJob,
+  stopFolderFilterJob,
   type CutRange
 } from './contentFilter.js';
 import { autoMountAllOnBoot } from './remoteStorage.js';
@@ -1700,6 +1704,39 @@ app.post('/api/content-filter/:mediaId/export-clean', requireRole('admin', 'oper
 app.delete('/api/content-filter/:mediaId', requireRole('admin', 'operator'), (req, res) => {
   clearMediaFilter(String(req.params.mediaId));
   res.json({ ok: true });
+});
+
+app.post('/api/content-filter/folder-files', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const dir = String(req.body?.inputDir || '').trim();
+    const videos = listFolderVideosOnly(dir);
+    res.json({ ok: true, inputDir: dir, videos });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/content-filter/job/start', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const inputDir = String(req.body?.inputDir || '').trim();
+    const outputDir = String(req.body?.outputDir || '').trim();
+    const sens = req.body?.sensitivity === 'low' || req.body?.sensitivity === 'strict' ? req.body.sensitivity : 'medium';
+    const selectedFiles = Array.isArray(req.body?.selectedFiles) ? (req.body.selectedFiles as string[]) : undefined;
+    const job = startFolderFilterJob(inputDir, outputDir, sens, selectedFiles);
+    logAudit(req.auth!.username, 'START_FOLDER_FILTER_JOB', inputDir, `output=${job.outputDir}, files=${job.totalFiles}`, req.ip || '');
+    res.json({ ok: true, job });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/content-filter/job/stop', requireRole('admin', 'operator'), (_req, res) => {
+  const job = stopFolderFilterJob();
+  res.json({ ok: true, job });
+});
+
+app.get('/api/content-filter/job/status', requireRole('admin', 'operator'), (_req, res) => {
+  res.json({ ok: true, job: getFolderFilterJobStatus(), ai: detectAiEngineStatus() });
 });
 
 // Local / Desktop / Drives Visual Folder Browser (works on Windows RDP & Ubuntu!)

@@ -943,3 +943,505 @@ export async function exportCleanMovieCopy(mediaId: string): Promise<{ cleanFile
   );
   return { cleanFilePath: outPath, exportMs };
 }
+
+// ============================================================
+// DEDICATED FOLDER-ONLY AI FILTER JOB (Input Dir -> Output Dir + Live Progress % + Instant STOP)
+// ============================================================
+
+export interface FolderFilterFileResult {
+  filePath: string;
+  fileName: string;
+  sizeBytes: number;
+  status: 'pending' | 'scanning' | 'ai_checking' | 'exporting' | 'done' | 'clean' | 'stopped' | 'error';
+  percent: number;
+  stageText: string;
+  cutsCount: number;
+  totalCutSec: number;
+  elapsedSec: number;
+  outputPath: string;
+  ranges: CutRange[];
+  error?: string;
+}
+
+export interface FolderFilterJobState {
+  running: boolean;
+  stoppedByUser: boolean;
+  inputDir: string;
+  outputDir: string;
+  sensitivity: 'low' | 'medium' | 'strict';
+  aiLabel: string;
+  totalFiles: number;
+  completedFiles: number;
+  overallPercent: number;
+  currentFileName: string;
+  currentStage: string;
+  startedAt: number;
+  files: FolderFilterFileResult[];
+}
+
+const VIDEO_EXTS = new Set(['.mp4', '.mkv', '.mov', '.ts', '.webm', '.avi', '.m4v']);
+
+let activeJob: FolderFilterJobState = {
+  running: false,
+  stoppedByUser: false,
+  inputDir: '',
+  outputDir: '',
+  sensitivity: 'medium',
+  aiLabel: '',
+  totalFiles: 0,
+  completedFiles: 0,
+  overallPercent: 0,
+  currentFileName: '',
+  currentStage: '',
+  startedAt: 0,
+  files: []
+};
+
+let jobCancelRequested = false;
+const activeChildProcs = new Set<ReturnType<typeof spawn>>();
+
+function trackProc(proc: ReturnType<typeof spawn>): ReturnType<typeof spawn> {
+  activeChildProcs.add(proc);
+  proc.on('close', () => activeChildProcs.delete(proc));
+  proc.on('error', () => activeChildProcs.delete(proc));
+  return proc;
+}
+
+export function listFolderVideosOnly(inputDir: string): { filePath: string; fileName: string; sizeBytes: number }[] {
+  if (!inputDir || !fs.existsSync(inputDir)) throw new Error('مجلد المصدر غير موجود');
+  const entries = fs.readdirSync(inputDir, { withFileTypes: true });
+  const videos: { filePath: string; fileName: string; sizeBytes: number }[] = [];
+  for (const e of entries) {
+    if (!e.isFile()) continue;
+    if (!VIDEO_EXTS.has(path.extname(e.name).toLowerCase())) continue;
+    const full = path.join(inputDir, e.name);
+    let sizeBytes = 0;
+    try {
+      sizeBytes = fs.statSync(full).size;
+    } catch {
+      // ignore
+    }
+    videos.push({ filePath: full, fileName: e.name, sizeBytes });
+  }
+  videos.sort((a, b) => a.fileName.localeCompare(b.fileName));
+  return videos;
+}
+
+export function getFolderFilterJobStatus(): FolderFilterJobState {
+  return activeJob;
+}
+
+export function stopFolderFilterJob(): FolderFilterJobState {
+  jobCancelRequested = true;
+  activeJob.stoppedByUser = true;
+  activeJob.currentStage = 'تم إيقاف الفلترة بواسطة المستخدم.';
+  for (const p of activeChildProcs) {
+    try {
+      p.kill('SIGKILL');
+    } catch {
+      // ignore
+    }
+  }
+  activeChildProcs.clear();
+  activeJob.running = false;
+  for (const f of activeJob.files) {
+    if (f.status === 'pending' || f.status === 'scanning' || f.status === 'ai_checking' || f.status === 'exporting') {
+      f.status = 'stopped';
+      f.stageText = 'تم الإيقاف';
+    }
+  }
+  return activeJob;
+}
+
+async function probeDurationQuick(filePath: string): Promise<number> {
+  return new Promise((resolve) => {
+    const p = trackProc(
+      spawn(
+        FFMPEG_BIN.replace(/ffmpeg(\.exe)?$/i, 'ffprobe$1'),
+        ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', filePath],
+        { stdio: ['ignore', 'pipe', 'ignore'] }
+      )
+    );
+    let out = '';
+    p.stdout?.on('data', (c: Buffer) => {
+      out += c.toString();
+    });
+    p.on('close', () => resolve(Math.max(0, parseFloat(out.trim()) || 0)));
+    p.on('error', () => resolve(0));
+  });
+}
+
+async function scanAndExportSingleFile(
+  file: FolderFilterFileResult,
+  outputDir: string,
+  sensitivity: 'low' | 'medium' | 'strict',
+  updateOverall: () => void
+): Promise<void> {
+  const startedAt = Date.now();
+  const aiStatus = detectAiEngineStatus();
+  const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
+
+  file.status = 'scanning';
+  file.percent = 5;
+  file.stageText = 'المرحلة 1: مسح سريع للمشاهد...';
+  activeJob.currentStage = `${file.fileName} — المرحلة 1: مسح سريع للمشاهد...`;
+  updateOverall();
+
+  const totalDur = await probeDurationQuick(file.filePath);
+  if (jobCancelRequested) return;
+
+  const sampleIntervalSec = 3;
+  const w = 160;
+  const h = 90;
+  const frameBytes = w * h * 3;
+  const coarseScore =
+    aiStatus.activeEngine !== 'builtin_fine'
+      ? sensitivity === 'strict'
+        ? 36
+        : sensitivity === 'low'
+        ? 50
+        : 42
+      : sensitivity === 'strict'
+      ? 46
+      : sensitivity === 'low'
+      ? 64
+      : 54;
+
+  const flaggedCoarse: { sec: number; score: number }[] = [];
+
+  await new Promise<void>((resolve, reject) => {
+    const proc = trackProc(
+      spawn(
+        FFMPEG_BIN,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-skip_frame',
+          'nokey',
+          '-i',
+          file.filePath,
+          '-an',
+          '-sn',
+          '-dn',
+          '-vf',
+          `fps=1/${sampleIntervalSec},scale=${w}:${h},format=rgb24`,
+          '-f',
+          'rawvideo',
+          'pipe:1'
+        ],
+        { stdio: ['ignore', 'pipe', 'pipe'] }
+      )
+    );
+    let leftover: Buffer = Buffer.alloc(0);
+    let frameIndex = 0;
+    let errMsg = '';
+    proc.stdout?.on('data', (chunk: Buffer) => {
+      if (jobCancelRequested) return;
+      leftover = leftover.length > 0 ? Buffer.concat([leftover, chunk]) : chunk;
+      while (leftover.length >= frameBytes) {
+        const frame = leftover.subarray(0, frameBytes);
+        leftover = leftover.subarray(frameBytes);
+        const res = scoreFrameRgb(frame, w, h);
+        const sec = frameIndex * sampleIntervalSec;
+        if (res.score >= coarseScore) flaggedCoarse.push({ sec, score: res.score });
+        frameIndex++;
+        if (totalDur > 0 && frameIndex % 15 === 0) {
+          file.percent = Math.min(48, Math.max(5, Math.round((sec / totalDur) * 45) + 5));
+          updateOverall();
+        }
+      }
+    });
+    proc.stderr?.on('data', (c: Buffer) => {
+      errMsg += c.toString();
+    });
+    proc.on('error', (e) => reject(e));
+    proc.on('close', (code) => {
+      if (jobCancelRequested) return resolve();
+      if (code !== 0 && frameIndex === 0) reject(new Error(errMsg.slice(0, 180) || 'فشل قراءة الفيديو'));
+      else resolve();
+    });
+  });
+
+  if (jobCancelRequested) return;
+
+  // Build coarse windows
+  const suspectWindows: { startSec: number; endSec: number; peak: number }[] = [];
+  let cluster: { sec: number; score: number }[] = [];
+  const flushCoarse = () => {
+    if (cluster.length >= 2) {
+      suspectWindows.push({
+        startSec: Math.max(0, cluster[0].sec - 3),
+        endSec: cluster[cluster.length - 1].sec + sampleIntervalSec + 3,
+        peak: Math.max(...cluster.map((c) => c.score))
+      });
+    }
+    cluster = [];
+  };
+  for (const item of flaggedCoarse) {
+    const prev = cluster[cluster.length - 1];
+    if (!prev || item.sec - prev.sec <= sampleIntervalSec * 2) cluster.push(item);
+    else {
+      flushCoarse();
+      cluster.push(item);
+    }
+  }
+  flushCoarse();
+  const topWindows = suspectWindows.sort((a, b) => b.peak - a.peak).slice(0, 15).sort((a, b) => a.startSec - b.startSec);
+
+  // Stage 2: AI verification (2s steps)
+  file.status = 'ai_checking';
+  file.percent = 52;
+  file.stageText = `المرحلة 2: تدقيق الذكاء الاصطناعي (${topWindows.length} نافذة)...`;
+  activeJob.currentStage = `${file.fileName} — تدقيق AI (${topWindows.length} نافذة)...`;
+  updateOverall();
+
+  const exactHits: { sec: number; score: number; label: string }[] = [];
+  for (let wi = 0; wi < topWindows.length; wi++) {
+    if (jobCancelRequested) return;
+    const win = topWindows[wi];
+    const dur = Math.min(45, Math.max(4, win.endSec - win.startSec));
+    const workDir = path.join(TEMP_DIR, `job_ai_${Date.now()}_${wi}`);
+    try {
+      if (aiStatus.nudenetAvailable && aiStatus.pythonCmd && geminiKey) {
+        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
+        const [nudeHits, gemHits] = await Promise.all([
+          classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity),
+          classifyFramesWithGemini(geminiKey, frames)
+        ]);
+        exactHits.push(...nudeHits, ...gemHits);
+      } else if (aiStatus.activeEngine === 'nudenet' && aiStatus.pythonCmd) {
+        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
+        exactHits.push(...(await classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity)));
+      } else if (aiStatus.activeEngine === 'gemini' && geminiKey) {
+        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
+        exactHits.push(...(await classifyFramesWithGemini(geminiKey, frames)));
+      } else {
+        const fineMin = sensitivity === 'strict' ? 48 : sensitivity === 'low' ? 66 : 56;
+        exactHits.push(...(await refineWindowFineBuiltin(file.filePath, win.startSec, dur, fineMin)));
+      }
+    } finally {
+      fs.rmSync(workDir, { recursive: true, force: true });
+    }
+    file.percent = Math.min(84, 52 + Math.round(((wi + 1) / Math.max(1, topWindows.length)) * 32));
+    updateOverall();
+  }
+
+  if (jobCancelRequested) return;
+
+  // Group into clean 2-second-step CutRanges
+  const sortedHits = exactHits.sort((a, b) => a.sec - b.sec);
+  const ranges: CutRange[] = [];
+  let fineCluster: { sec: number; score: number; label: string }[] = [];
+  const flushFine = () => {
+    if (fineCluster.length === 0) return;
+    const minLen = aiStatus.activeEngine !== 'builtin_fine' ? 1 : 2;
+    if (fineCluster.length >= minLen) {
+      const startSec = Math.max(0, Math.floor(fineCluster[0].sec / 2) * 2);
+      const endSec = Math.max(startSec + 2, Math.ceil((fineCluster[fineCluster.length - 1].sec + 2) / 2) * 2);
+      const peakScore = Math.max(...fineCluster.map((c) => c.score));
+      const topLabel = fineCluster.find((c) => c.score === peakScore)?.label || '';
+      ranges.push({
+        id: uuidv4(),
+        startSec,
+        endSec,
+        score: peakScore,
+        aiEngine: aiStatus.activeEngine,
+        reason:
+          topLabel === 'kissing'
+            ? 'Gemini AI: لقطة قبلة'
+            : aiStatus.activeEngine === 'nudenet'
+            ? `NudeNet AI: ${topLabel}`
+            : 'لقطة غير عائلية مؤكدة',
+        enabled: true
+      });
+    }
+    fineCluster = [];
+  };
+  for (const hItem of sortedHits) {
+    const prev = fineCluster[fineCluster.length - 1];
+    if (!prev || hItem.sec - prev.sec <= 4) fineCluster.push(hItem);
+    else {
+      flushFine();
+      fineCluster.push(hItem);
+    }
+  }
+  flushFine();
+
+  file.ranges = ranges;
+  file.cutsCount = ranges.length;
+  file.totalCutSec = ranges.reduce((acc, r) => acc + Math.max(0, r.endSec - r.startSec), 0);
+
+  // Stage 3: Write clean output into user-chosen OUTPUT folder!
+  fs.mkdirSync(outputDir, { recursive: true });
+  const parsedName = path.parse(file.fileName);
+  const outExt = parsedName.ext.toLowerCase() === '.mkv' ? '.mkv' : '.mp4';
+  const outPath = path.join(outputDir, `${parsedName.name}_CLEAN${outExt}`);
+
+  file.status = 'exporting';
+  file.percent = 88;
+  file.stageText =
+    ranges.length > 0
+      ? `المرحلة 3: قص ${ranges.length} لقطة وحفظ النسخة النظيفة في OUTPUT (Stream Copy)...`
+      : 'الفيلم نظيف 100% — نسخ مباشر إلى OUTPUT...';
+  activeJob.currentStage = `${file.fileName} — حفظ النسخة النظيفة في OUTPUT...`;
+  updateOverall();
+
+  if (ranges.length === 0) {
+    fs.copyFileSync(file.filePath, outPath);
+    file.outputPath = outPath;
+    file.status = 'clean';
+    file.percent = 100;
+    file.stageText = '✅ نظيف 100% — تم الحفظ في OUTPUT';
+    file.elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+    updateOverall();
+    return;
+  }
+
+  // Write temp ffconcat and export via instant Stream Copy!
+  const tempMedia: MediaItem = {
+    id: `job_${Date.now()}`,
+    title: parsedName.name,
+    type: 'movie',
+    source_type: 'local',
+    source_path: file.filePath,
+    duration: totalDur,
+    width: 1920,
+    height: 1080,
+    codec: 'h264',
+    size_bytes: file.sizeBytes,
+    thumbnail: '',
+    poster_url: '',
+    year: '',
+    season: 0,
+    episode: 0,
+    audio_tracks: '',
+    subtitles: '',
+    source_status: 'ok',
+    tmdb_id: '',
+    preprocessed_path: '',
+    preprocessed_hash: '',
+    description: '',
+    category: '',
+    created_at: ''
+  };
+  const ffPath = writeCleanFfconcat(tempMedia, ranges);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const expArgs = ['-hide_banner', '-loglevel', 'error', '-y', '-f', 'concat', '-safe', '0', '-i', ffPath, '-c', 'copy'];
+      if (outExt === '.mp4') expArgs.push('-movflags', '+faststart');
+      expArgs.push(outPath);
+      const proc = trackProc(spawn(FFMPEG_BIN, expArgs, { stdio: ['ignore', 'ignore', 'pipe'] }));
+      let err = '';
+      proc.stderr?.on('data', (c: Buffer) => {
+        err += c.toString();
+      });
+      proc.on('error', (e) => reject(e));
+      proc.on('close', (code) => {
+        if (jobCancelRequested) return resolve();
+        if (code === 0 && fs.existsSync(outPath)) resolve();
+        else reject(new Error(err.slice(0, 180) || 'فشل تصدير الملف النظيف'));
+      });
+    });
+  } finally {
+    try {
+      fs.unlinkSync(ffPath);
+    } catch {
+      // ignore
+    }
+  }
+
+  if (jobCancelRequested) return;
+  file.outputPath = outPath;
+  file.status = 'done';
+  file.percent = 100;
+  file.stageText = `✅ تم قص ${ranges.length} لقطة (${file.totalCutSec}ث) وحفظه في OUTPUT`;
+  file.elapsedSec = Number(((Date.now() - startedAt) / 1000).toFixed(1));
+  updateOverall();
+}
+
+export function startFolderFilterJob(
+  inputDir: string,
+  outputDir: string,
+  sensitivity: 'low' | 'medium' | 'strict' = 'medium',
+  selectedFilePaths?: string[]
+): FolderFilterJobState {
+  if (activeJob.running) {
+    throw new Error('يوجد عملية فلترة شغالة حالياً — اضغط إيقاف أولاً');
+  }
+  if (!inputDir || !fs.existsSync(inputDir)) throw new Error('مجلد الأفلام المصدر غير موجود');
+  const finalOutDir = (outputDir || '').trim() || path.join(inputDir, 'CLEAN_OUTPUT');
+  fs.mkdirSync(finalOutDir, { recursive: true });
+
+  let videos = listFolderVideosOnly(inputDir);
+  if (selectedFilePaths && selectedFilePaths.length > 0) {
+    const wanted = new Set(selectedFilePaths);
+    videos = videos.filter((v) => wanted.has(v.filePath));
+  }
+  if (videos.length === 0) throw new Error('لا توجد ملفات فيديو في المجلد المختار');
+
+  jobCancelRequested = false;
+  const aiStatus = detectAiEngineStatus();
+  activeJob = {
+    running: true,
+    stoppedByUser: false,
+    inputDir,
+    outputDir: finalOutDir,
+    sensitivity,
+    aiLabel: aiStatus.activeLabel,
+    totalFiles: videos.length,
+    completedFiles: 0,
+    overallPercent: 0,
+    currentFileName: videos[0].fileName,
+    currentStage: 'جاري البدء...',
+    startedAt: Date.now(),
+    files: videos.map((v) => ({
+      filePath: v.filePath,
+      fileName: v.fileName,
+      sizeBytes: v.sizeBytes,
+      status: 'pending',
+      percent: 0,
+      stageText: 'في الانتظار...',
+      cutsCount: 0,
+      totalCutSec: 0,
+      elapsedSec: 0,
+      outputPath: '',
+      ranges: []
+    }))
+  };
+
+  const updateOverall = () => {
+    const sum = activeJob.files.reduce((acc, f) => acc + f.percent, 0);
+    activeJob.overallPercent = Math.min(100, Math.round(sum / Math.max(1, activeJob.totalFiles)));
+    activeJob.completedFiles = activeJob.files.filter(
+      (f) => f.status === 'done' || f.status === 'clean' || f.status === 'error'
+    ).length;
+  };
+
+  // Run asynchronously in background so UI polls live % & can STOP anytime!
+  setImmediate(async () => {
+    for (const file of activeJob.files) {
+      if (jobCancelRequested) break;
+      activeJob.currentFileName = file.fileName;
+      try {
+        await scanAndExportSingleFile(file, finalOutDir, sensitivity, updateOverall);
+      } catch (err) {
+        if (!jobCancelRequested) {
+          file.status = 'error';
+          file.percent = 100;
+          file.error = (err as Error).message;
+          file.stageText = `❌ خطأ: ${(err as Error).message}`;
+          updateOverall();
+        }
+      }
+    }
+    if (!jobCancelRequested) {
+      activeJob.running = false;
+      activeJob.overallPercent = 100;
+      activeJob.currentStage = `✅ اكتملت فلترة ${activeJob.completedFiles} من ${activeJob.totalFiles} ملف بنجاح!`;
+    }
+  });
+
+  return activeJob;
+}
+
