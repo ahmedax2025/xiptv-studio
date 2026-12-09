@@ -31,18 +31,31 @@ class RecoveryEngine {
         continue;
       }
 
-      // Give freshly started channels 45s warmup window for remote IPTV buffering
-      if (st.startedAt && now - st.startedAt < 45_000) continue;
+      // Give freshly started channels warmup window (plus Time-Shift offset delay if any)
+      const warmupMs = Math.max(45_000, Math.abs(st.audioDelayMs || 0) + 35_000);
+      if (st.startedAt && now - st.startedAt < warmupMs) continue;
 
-      const m3u8Path = path.join(HLS_DIR, st.slug, 'index.m3u8');
-      let isStale = false;
+      const hlsDir = path.join(HLS_DIR, st.slug);
+      let isStale = true;
 
-      if (!fs.existsSync(m3u8Path)) {
-        isStale = true;
-      } else {
-        const mtime = fs.statSync(m3u8Path).mtimeMs;
-        if (now - mtime > 28_000) {
-          isStale = true;
+      if (fs.existsSync(hlsDir)) {
+        try {
+          // Check newest .m3u8 OR .ts file — critical for ABR mode where master index.m3u8 is written only once!
+          let latestMtime = 0;
+          for (const fname of fs.readdirSync(hlsDir)) {
+            if (!fname.endsWith('.m3u8') && !fname.endsWith('.ts')) continue;
+            try {
+              const mt = fs.statSync(path.join(hlsDir, fname)).mtimeMs;
+              if (mt > latestMtime) latestMtime = mt;
+            } catch {
+              // ignore file being rotated
+            }
+          }
+          if (latestMtime > 0 && now - latestMtime <= 35_000) {
+            isStale = false;
+          }
+        } catch {
+          // ignore
         }
       }
 

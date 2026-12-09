@@ -1089,7 +1089,7 @@ class ChannelRunner {
       path.join(hlsChannelDir, 'index.m3u8')
     ];
 
-    if (isVideoCopy && !channel.abr_enabled) {
+    if (isVideoCopy) {
       // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes synced Arabic audio!
       args.push('-filter_complex', audioFilter);
       args.push('-map', '0:v:0', '-map', '[aout]');

@@ -1,6 +1,6 @@
 # XIPTV STUDIO — Complete Project Handoff (Latest State)
 
-**Last Updated**: 2026-12-08 02:14 Cairo
+**Last Updated**: 2026-12-09 22:32 Cairo
 **Primary Workspace**: `C:\Users\ahmed\athr`
 **Mirrored Windows Release**: `F:\X STUDIO`
 **GitHub Repo**: `https://github.com/ahmedax2025/xiptv-studio` (`main` branch)
@@ -9,7 +9,10 @@
 **Default Port**: `8444` (`http://localhost:8444`)
 **Default Login**: `admin` / `xiptv2026`
 
-## Latest Session Additions (00:00–02:14)
+## Latest Session Additions
+- **Fixed Time-Shift Auto-Stop / 45-Second Kill Loop (`server/src/recoveryEngine.ts`, `server/src/playoutEngine.ts`)**:
+  - **Root Cause**: In ABR mode (`abr_enabled=1`), FFmpeg writes the master playlist `index.m3u8` ONLY ONCE at startup (only `v720p_prog.m3u8` / `v480p_prog.m3u8` and `.ts` segments update). `recoveryEngine.ts` was only checking `index.m3u8`'s `mtime`, so every 45 seconds it falsely detected `HLS Stale` and killed/restarted healthy Time-Shift channels!
+  - **Fix**: `recoveryEngine.ts` now checks the latest `mtime` across ALL `.m3u8` and `.ts` files in the channel's HLS directory, AND dynamically extends the warmup window to `Math.max(45s, |audioDelayMs| + 35s)` so large Time-Shift offsets never get killed while buffering. Also gave `Stream Copy` priority over `abr_enabled` in `playoutEngine.ts`.
 - **Instant Recursive Folder Scanner (`POST /api/media/scan-folder` in `server/src/index.ts`)**:
   - Fixed `Failed to fetch` timeout when scanning large or mounted/network drives (e.g. `S:\custom` on Windows RDP): now recursively scans up to 3 levels deep (up to 2,000 videos), inserts all files into `media_items` **immediately in < 1 second** with `fs.statSync` size, returns HTTP 200 right away, and runs `probeMedia` + `generateThumbnail` **in the background** (`setImmediate`) without blocking the browser request.
 - **Time-Shift Anti-Stutter + Instant Stop/SIGKILL Fix (`server/src/playoutEngine.ts`, `server/src/multiviewEngine.ts`)**:
