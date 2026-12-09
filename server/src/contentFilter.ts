@@ -42,6 +42,7 @@ export function detectAiEngineStatus(): {
   clipAvailable: boolean;
   pythonCmd: string | null;
   geminiConfigured: boolean;
+  geminiKeyMasked: string;
   activeEngine: 'nudenet' | 'gemini' | 'builtin_fine';
   activeLabel: string;
 } {
@@ -69,6 +70,7 @@ export function detectAiEngineStatus(): {
 
   const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
   const geminiConfigured = geminiKey.length > 10;
+  const geminiKeyMasked = geminiConfigured ? `${geminiKey.slice(0, 6)}...${geminiKey.slice(-4)}` : '';
 
   if (cachedNudeNetAvailable && cachedClipAvailable) {
     return {
@@ -76,6 +78,7 @@ export function detectAiEngineStatus(): {
       clipAvailable: true,
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
+      geminiKeyMasked,
       activeEngine: 'nudenet',
       activeLabel: '🔥 Local Dual-AI: NudeNet v3 + OpenCLIP (بوس + سرير + عري محلي 100% بدون ليمت!)'
     };
@@ -86,6 +89,7 @@ export function detectAiEngineStatus(): {
       clipAvailable: false,
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
+      geminiKeyMasked,
       activeEngine: 'gemini',
       activeLabel: 'Dual AI: NudeNet v3 + Gemini Vision (إباحية + قبلات بدقة 99%)'
     };
@@ -96,6 +100,7 @@ export function detectAiEngineStatus(): {
       clipAvailable: false,
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
+      geminiKeyMasked,
       activeEngine: 'nudenet',
       activeLabel: 'NudeNet v3 ONNX AI (محلي — دقة 99%)'
     };
@@ -106,6 +111,7 @@ export function detectAiEngineStatus(): {
       clipAvailable: Boolean(cachedClipAvailable),
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
+      geminiKeyMasked,
       activeEngine: 'gemini',
       activeLabel: 'Gemini Vision AI (دقة فائقة بالثانية)'
     };
@@ -115,6 +121,7 @@ export function detectAiEngineStatus(): {
     clipAvailable: Boolean(cachedClipAvailable),
     pythonCmd: cachedPythonCmd,
     geminiConfigured: false,
+    geminiKeyMasked: '',
     activeEngine: 'builtin_fine',
     activeLabel: 'محرك الفحص السريع ثنائي المراحل (1-Second Fine Scanner)'
   };

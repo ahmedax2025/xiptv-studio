@@ -199,11 +199,15 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   };
 
   const handleSaveAiKey = async () => {
+    if (!geminiKey.trim()) {
+      onToast('المفتاح محفوظ بالفعل — لو عايز تغيره اكتب المفتاح الجديد الأول!', 'err');
+      return;
+    }
     try {
-      const res = await api.saveContentFilterAiConfig(geminiKey);
+      const res = await api.saveContentFilterAiConfig(geminiKey.trim());
       setAiStatus(res.status);
       setGeminiKey('');
-      onToast(`تم تفعيل محرك الذكاء الاصطناعي: ${res.status.activeLabel}`);
+      onToast(`تم حفظ المفتاح بشكل دائم وتفعيل: ${res.status.activeLabel}`);
     } catch (err) {
       onToast((err as Error).message, 'err');
     }
@@ -289,7 +293,10 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
               </button>
             </div>
             <p className="text-slate-400">
-              الحالة: {aiStatus?.geminiConfigured ? '✅ مفتاح Gemini مفعّل!' : 'غير مضاف (اختياري)'}
+              الحالة:{' '}
+              {aiStatus?.geminiConfigured
+                ? `✅ المفتاح محفوظ بشكل دائم (${(aiStatus as any)?.geminiKeyMasked || 'محفوظ'}) — مش محتاج تضيفه تاني!`
+                : 'غير مضاف (اختياري)'}
               {geminiTestMsg ? ` — ${geminiTestMsg}` : ''}
             </p>
           </div>
