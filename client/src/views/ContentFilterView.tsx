@@ -460,13 +460,38 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                  <span className="text-slate-300">{f.stageText}</span>
-                  {f.ranges.length > 0 && (
-                    <span className="font-mono text-[10px] text-amber-300" dir="ltr">
-                      {f.ranges.map((r) => `${fmtHMS(r.startSec)}-${fmtHMS(r.endSec)}`).join(' | ')}
+                  <span className="text-slate-300 font-bold">{f.stageText}</span>
+                  {f.outputPath && (
+                    <span className="font-mono text-[10px] text-emerald-400 truncate max-w-md" dir="ltr">
+                      📁 {f.outputPath}
                     </span>
                   )}
                 </div>
+
+                {/* Detailed Exact Cut Timestamps & Reasons Breakdown */}
+                {f.ranges.length > 0 && (
+                  <div className="pt-1.5 border-t border-slate-800/70 space-y-1">
+                    <p className="text-[11px] font-extrabold text-amber-300">
+                      ✂️ تفاصيل اللقطات المقصوصة ({f.cutsCount} لقطة — إجمالي {f.totalCutSec} ثانية):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {f.ranges.map((r, rIdx) => (
+                        <span
+                          key={rIdx}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-950/50 border border-rose-500/40 px-2 py-1 text-[10px] text-rose-200"
+                        >
+                          <span className="font-mono font-black text-white" dir="ltr">
+                            {fmtHMS(r.startSec)} ➔ {fmtHMS(r.endSec)}
+                          </span>
+                          <span className="rounded bg-black/40 px-1 font-mono text-amber-300">
+                            {Math.max(1, Math.round(r.endSec - r.startSec))}ث
+                          </span>
+                          <span className="text-rose-300/90">{r.reason}</span>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                )}
               </div>
             ))}
           </div>
