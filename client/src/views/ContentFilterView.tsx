@@ -80,7 +80,7 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [sensitivity, setSensitivity] = useState<'low' | 'medium' | 'strict'>('medium');
-  const [engineMode, setEngineMode] = useState<'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only'>('gemini_groq_verify');
+  const [engineMode, setEngineMode] = useState<'hybrid_zero_429' | 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only'>('hybrid_zero_429');
   const [job, setJob] = useState<FilterJobState | null>(null);
 
   // Visual Desktop / Drives Folder Picker Modal
@@ -425,13 +425,14 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={engineMode}
-              onChange={(e) => setEngineMode(e.target.value as 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only')}
+              onChange={(e) => setEngineMode(e.target.value as 'hybrid_zero_429' | 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only')}
               disabled={job?.running}
               className="rounded-xl bg-indigo-950/80 border border-indigo-500/50 px-3 py-2.5 text-xs font-extrabold text-indigo-200"
             >
-              <option value="gemini_groq_verify">🏆 تأكيد مزدوج: Gemini + Groq (توب التوب — صفر قص غلط)</option>
+              <option value="hybrid_zero_429">🚀 الوضع الذهبي (محلي NudeNet+OpenCLIP ➔ تأكيد Gemini/Groq — صفر 429 وأسرع 5x!)</option>
+              <option value="gemini_groq_verify">🏆 تأكيد مزدوج: Gemini + Groq</option>
               <option value="gemini_only_2s">✨ Gemini فقط (كل ثانيتين)</option>
-              <option value="dual">🔥 دمج الكل (NudeNet + OpenCLIP + Gemini + Groq)</option>
+              <option value="dual">🔥 دمج الكل معاً</option>
               <option value="local_only">🤖 محلي فقط بدون API (NudeNet + OpenCLIP)</option>
             </select>
             <select

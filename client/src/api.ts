@@ -327,7 +327,7 @@ export const api = {
     inputDir: string;
     outputDir: string;
     sensitivity: 'low' | 'medium' | 'strict';
-    engineMode?: 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
+    engineMode?: 'hybrid_zero_429' | 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
     selectedFiles?: string[];
   }) =>
     request<{ ok: boolean; job: any }>('/api/content-filter/job/start', {

@@ -1741,11 +1741,12 @@ app.post('/api/content-filter/job/start', requireRole('admin', 'operator'), (req
     const sens = req.body?.sensitivity === 'low' || req.body?.sensitivity === 'strict' ? req.body.sensitivity : 'medium';
     const selectedFiles = Array.isArray(req.body?.selectedFiles) ? (req.body.selectedFiles as string[]) : undefined;
     const engineMode =
+      req.body?.engineMode === 'hybrid_zero_429' ||
       req.body?.engineMode === 'gemini_only_2s' ||
       req.body?.engineMode === 'gemini_groq_verify' ||
       req.body?.engineMode === 'local_only'
         ? req.body.engineMode
-        : 'dual';
+        : 'hybrid_zero_429';
     const job = startFolderFilterJob(inputDir, outputDir, sens, selectedFiles, engineMode);
     logAudit(req.auth!.username, 'START_FOLDER_FILTER_JOB', inputDir, `output=${job.outputDir}, files=${job.totalFiles}`, req.ip || '');
     res.json({ ok: true, job });

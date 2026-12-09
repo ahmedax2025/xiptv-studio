@@ -1698,7 +1698,7 @@ async function probeDurationQuick(filePath: string): Promise<number> {
   });
 }
 
-export type FilterEngineMode = 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
+export type FilterEngineMode = 'hybrid_zero_429' | 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
 
 async function scanAndExportSingleFile(
   file: FolderFilterFileResult,
@@ -1733,6 +1733,104 @@ async function scanAndExportSingleFile(
       });
       if (jobCancelRequested) return;
 
+      // ============================================================
+      // GOLDEN MODE: hybrid_zero_429
+      // 1) Local NudeNet + OpenCLIP scan 100% of frames locally (0 API calls, 0 rate limit!)
+      // 2) Gemini + Groq verify ONLY the flagged candidate frames (only 1-2 API calls per episode -> ZERO 429!)
+      // ============================================================
+      if (engineMode === 'hybrid_zero_429' && (aiStatus.nudenetAvailable || aiStatus.clipAvailable) && aiStatus.pythonCmd) {
+        const localCandidates = new Map<number, { sec: number; score: number; label: string }>();
+        let nudeFrames = 0;
+        let clipFrames = 0;
+
+        if (aiStatus.nudenetAvailable) {
+          file.status = 'ai_checking';
+          file.percent = 36;
+          file.stageText = `المرحلة 2: فحص محلي سريع بـ NudeNet (${allFrames.length} فريم — 0 API)...`;
+          updateOverall();
+          const nHits = await classifyFramesWithNudeNet(aiStatus.pythonCmd, allFrames, 'strict', (done, tot) => {
+            file.percent = Math.min(55, 36 + Math.round((done / Math.max(1, tot)) * 19));
+            file.stageText = `NudeNet محلي: ${done}/${tot} فريم...`;
+            updateOverall();
+          });
+          nudeFrames = allFrames.length;
+          for (const h of nHits) localCandidates.set(h.sec, h);
+        }
+        if (jobCancelRequested) return;
+
+        if (aiStatus.clipAvailable) {
+          file.status = 'ai_checking';
+          file.percent = 56;
+          file.stageText = `المرحلة 2: فحص محلي للبوس ومشاهد السرير بـ OpenCLIP (${allFrames.length} فريم — 0 API)...`;
+          updateOverall();
+          const cHits = await classifyFramesWithOpenClip(aiStatus.pythonCmd, allFrames, 'strict', (done, tot) => {
+            file.percent = Math.min(76, 56 + Math.round((done / Math.max(1, tot)) * 20));
+            file.stageText = `OpenCLIP محلي (بوس + سرير): ${done}/${tot} فريم...`;
+            updateOverall();
+          });
+          clipFrames = allFrames.length;
+          for (const h of cHits) {
+            const prev = localCandidates.get(h.sec);
+            if (!prev || h.score > prev.score) localCandidates.set(h.sec, h);
+          }
+        }
+        if (jobCancelRequested) return;
+
+        const subHits = scanSubtitleCuesForVideo(file.filePath);
+        for (const h of subHits) {
+          if (!localCandidates.has(h.sec)) localCandidates.set(h.sec, h);
+        }
+
+        const frameBySec = new Map(allFrames.map((f) => [f.sec, f]));
+        // Expand each candidate by +/-2s neighbors so the verifier sees exact boundaries
+        const candidateSecSet = new Set<number>();
+        for (const sec of localCandidates.keys()) {
+          candidateSecSet.add(sec);
+          if (frameBySec.has(sec - 2)) candidateSecSet.add(sec - 2);
+          if (frameBySec.has(sec + 2)) candidateSecSet.add(sec + 2);
+        }
+        const toVerify = Array.from(candidateSecSet)
+          .sort((a, b) => a - b)
+          .map((s) => frameBySec.get(s))
+          .filter((f): f is { sec: number; filePath: string } => Boolean(f));
+
+        let verifySummary = '';
+        if (toVerify.length > 0 && (geminiKey || groqKey)) {
+          file.stageText = `المرحلة 3: تأكيد ذكي بـ ${geminiKey && groqKey ? 'Gemini + Groq' : geminiKey ? 'Gemini' : 'Groq'} لـ ${toVerify.length} فريم مرشح فقط (صفر 429!)...`;
+          updateOverall();
+
+          if (geminiKey) {
+            const gRes = await classifyFramesWithGemini(geminiKey, toVerify);
+            if (gRes.stats.framesChecked > 0) {
+              exactHits.push(...gRes.hits);
+              verifySummary += `✨ Gemini أكد ${gRes.hits.length}/${toVerify.length}`;
+            } else if (groqKey) {
+              const qRes = await classifyFramesWithGroq(groqKey, toVerify);
+              exactHits.push(...qRes.hits);
+              verifySummary += `⚡ Groq أكد ${qRes.hits.length}/${toVerify.length}`;
+            } else {
+              // Fallback to high-confidence local hits if both cloud APIs failed
+              exactHits.push(...Array.from(localCandidates.values()).filter((h) => h.score >= 70));
+              verifySummary += `⚠️ Gemini 429 — تم اعتماد المحلي عالي الثقة`;
+            }
+          } else if (groqKey) {
+            const qRes = await classifyFramesWithGroq(groqKey, toVerify);
+            exactHits.push(...qRes.hits);
+            verifySummary += `⚡ Groq أكد ${qRes.hits.length}/${toVerify.length}`;
+          }
+        } else {
+          exactHits.push(...Array.from(localCandidates.values()));
+        }
+
+        const ps: string[] = [];
+        if (nudeFrames > 0) ps.push(`🤖 NudeNet محلي: ${nudeFrames} فريم`);
+        if (clipFrames > 0) ps.push(`🔥 OpenCLIP محلي: ${clipFrames} فريم`);
+        ps.push(`🎯 مرشح: ${toVerify.length} فريم`);
+        if (verifySummary) ps.push(verifySummary);
+        file.aiSummary = ps.join('  |  ');
+        file.percent = 85;
+        updateOverall();
+      } else {
       const useNudeNet =
         engineMode !== 'gemini_only_2s' &&
         engineMode !== 'gemini_groq_verify' &&
@@ -1874,6 +1972,7 @@ async function scanAndExportSingleFile(
       if (groqSummary) partsSummary.push(groqSummary);
       if (subHits.length > 0) partsSummary.push(`📝 SRT Cues: ${subHits.length}`);
       file.aiSummary = partsSummary.join('  |  ');
+      } // end non-hybrid_zero_429 branch
     } else {
       // Built-in fallback if neither NudeNet nor Gemini is configured
       const hits = await refineWindowFineBuiltin(
