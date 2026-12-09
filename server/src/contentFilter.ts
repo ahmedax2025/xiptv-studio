@@ -37,6 +37,16 @@ let cachedPythonCmd: string | null = null;
 let cachedNudeNetAvailable: boolean | null = null;
 let cachedClipAvailable: boolean | null = null;
 
+function parseKeyPool(raw: string): string[] {
+  return raw
+    .split(/[\r\n,;\s]+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 10);
+}
+
+let geminiKeyCursor = 0;
+let groqKeyCursor = 0;
+
 export function detectAiEngineStatus(): {
   nudenetAvailable: boolean;
   clipAvailable: boolean;
@@ -70,13 +80,25 @@ export function detectAiEngineStatus(): {
     if (cachedClipAvailable === null) cachedClipAvailable = false;
   }
 
-  const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
-  const geminiConfigured = geminiKey.length > 10;
-  const geminiKeyMasked = geminiConfigured ? `${geminiKey.slice(0, 6)}...${geminiKey.slice(-4)}` : '';
+  const geminiRaw = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
+  const geminiPool = parseKeyPool(geminiRaw);
+  const geminiConfigured = geminiPool.length > 0;
+  const geminiKeyMasked =
+    geminiPool.length > 1
+      ? `${geminiPool.length} مفاتيح (تدوير تلقائي)`
+      : geminiPool.length === 1
+      ? `${geminiPool[0].slice(0, 6)}...${geminiPool[0].slice(-4)}`
+      : '';
 
-  const groqKey = (getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
-  const groqConfigured = groqKey.length > 10;
-  const groqKeyMasked = groqConfigured ? `${groqKey.slice(0, 6)}...${groqKey.slice(-4)}` : '';
+  const groqRaw = (getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
+  const groqPool = parseKeyPool(groqRaw);
+  const groqConfigured = groqPool.length > 0;
+  const groqKeyMasked =
+    groqPool.length > 1
+      ? `${groqPool.length} مفاتيح (تدوير تلقائي)`
+      : groqPool.length === 1
+      ? `${groqPool[0].slice(0, 6)}...${groqPool[0].slice(-4)}`
+      : '';
 
   if (geminiConfigured && groqConfigured) {
     return {
@@ -776,8 +798,9 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
  * Live Groq Vision API Key Test (auto-discovers live Groq Vision models!)
  */
 export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
-  const apiKey = (overrideKey || getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
-  if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Groq API بعد.' };
+  const pool = parseKeyPool(overrideKey || getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '');
+  if (pool.length === 0) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Groq API بعد.' };
+  const apiKey = pool[0];
 
   const models = await discoverGroqModels(apiKey);
   let lastErr = '';
@@ -823,11 +846,12 @@ async function classifyFramesWithGroq(
   frames: { sec: number; filePath: string }[],
   onProgress?: (done: number, total: number) => void
 ): Promise<{ hits: { sec: number; score: number; label: string }[]; framesChecked: number; lastError: string }> {
-  if (frames.length === 0) return { hits: [], framesChecked: 0, lastError: '' };
+  const groqPool = parseKeyPool(apiKey);
+  if (frames.length === 0 || groqPool.length === 0) return { hits: [], framesChecked: 0, lastError: '' };
   const hits: { sec: number; score: number; label: string }[] = [];
   let framesChecked = 0;
   let lastError = '';
-  const groqModels = cachedGroqModels.length > 0 ? cachedGroqModels : await discoverGroqModels(apiKey);
+  const groqModels = cachedGroqModels.length > 0 ? cachedGroqModels : await discoverGroqModels(groqPool[0]);
   const model = groqModels[0] || 'meta-llama/llama-4-scout-17b-16e-instruct';
 
   for (let i = 0; i < frames.length; i += 5) {
@@ -855,7 +879,7 @@ async function classifyFramesWithGroq(
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${apiKey}`
+          Authorization: `Bearer ${groqPool[(groqKeyCursor++) % groqPool.length]}`
         },
         body: JSON.stringify({
           model,
@@ -945,8 +969,9 @@ async function discoverGeminiModels(apiKey: string): Promise<string[]> {
  * Live Gemini API Key Test (auto-discovers live models from Google and verifies response!)
  */
 export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
-  const apiKey = (overrideKey || getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
-  if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Gemini API بعد.' };
+  const pool = parseKeyPool(overrideKey || getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '');
+  if (pool.length === 0) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Gemini API بعد.' };
+  const apiKey = pool[0];
 
   const models = await discoverGeminiModels(apiKey);
   const errors: string[] = [];
@@ -1032,21 +1057,21 @@ async function classifyFramesWithGemini(
     modelUsed: 'gemini-2.0-flash',
     lastError: ''
   };
-  if (frames.length === 0) return { hits: [], stats };
+  const keyPool = parseKeyPool(apiKey);
+  if (frames.length === 0 || keyPool.length === 0) return { hits: [], stats };
 
   const results: { sec: number; score: number; label: string }[] = [];
-  const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(apiKey);
+  const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(keyPool[0]);
   let activeModelIdx = 0;
 
-  // Build 24-frame batches and execute 3 batches IN PARALLEL -> 3x FASTER with ZERO timestamp drift!
+  // Build 24-frame batches; scale concurrency with number of keys in pool (up to 4 parallel workers!)
   const batches: { sec: number; filePath: string }[][] = [];
   for (let i = 0; i < frames.length; i += 24) {
     batches.push(frames.slice(i, i + 24));
   }
 
   let completedFrames = 0;
-  // Concurrency 2 + smart 429 backoff (5s/10s/15s) = 2x faster with ZERO failed batches on Free-Tier Gemini!
-  const CONCURRENCY = 2;
+  const CONCURRENCY = Math.min(4, Math.max(2, keyPool.length));
   let nextBatchIdx = 0;
 
   const runBatch = async (batch: { sec: number; filePath: string }[]) => {
@@ -1068,14 +1093,16 @@ async function classifyFramesWithGemini(
     }
 
     let ok = false;
-    for (let attempt = 0; attempt < 5 && !ok; attempt++) {
+    const maxAttempts = Math.max(5, keyPool.length + 2);
+    for (let attempt = 0; attempt < maxAttempts && !ok; attempt++) {
       if (jobCancelRequested) return;
       const model = models[activeModelIdx % models.length];
+      const currentKey = keyPool[(geminiKeyCursor++) % keyPool.length];
       stats.modelUsed = model;
       try {
         const resp = await fetch(
           `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
-            apiKey
+            currentKey
           )}`,
           {
             method: 'POST',
@@ -1116,7 +1143,8 @@ async function classifyFramesWithGemini(
           if (resp.status === 404) {
             activeModelIdx++;
           } else if (resp.status === 429 || resp.status === 503) {
-            const waitMs = (attempt + 1) * 5000;
+            // If we have multiple keys, immediately rotate to the next key with tiny 600ms delay; otherwise backoff!
+            const waitMs = keyPool.length > 1 && attempt < keyPool.length ? 600 : (attempt + 1) * 4000;
             await new Promise((r) => setTimeout(r, waitMs));
           } else {
             break;
@@ -1124,7 +1152,7 @@ async function classifyFramesWithGemini(
         }
       } catch (e) {
         stats.lastError = (e as Error).message;
-        await new Promise((r) => setTimeout(r, 3000));
+        await new Promise((r) => setTimeout(r, 2000));
       }
     }
     if (!ok) stats.batchesFailed++;

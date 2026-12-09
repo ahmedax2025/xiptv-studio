@@ -276,41 +276,43 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/70 p-4 border border-indigo-500/30 space-y-2">
-            <p className="font-black text-indigo-300 text-sm">✨ Gemini 3 Flash Vision (الفاحص الأساسي)</p>
-            <div className="flex gap-1.5">
-              <input
+            <p className="font-black text-indigo-300 text-sm">✨ Gemini 3 Flash Vision (يدعم 6+ مفاتيح بالتدوير التلقائي!)</p>
+            <div className="flex flex-col gap-1.5">
+              <textarea
                 dir="ltr"
-                type="password"
+                rows={2}
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
-                placeholder="AIzaSy..."
-                className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                placeholder={'AIzaSy... (مفتاح واحد أو 6 مفاتيح — كل مفتاح في سطر)'}
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs font-mono text-white"
               />
-              <button
-                onClick={handleSaveAiKey}
-                className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2 font-bold text-white shrink-0"
-              >
-                حفظ
-              </button>
-              <button
-                onClick={async () => {
-                  setTestingGemini(true);
-                  setGeminiTestMsg('');
-                  try {
-                    const r = await api.testGeminiKey(geminiKey);
-                    setGeminiTestMsg(r.message);
-                    onToast(r.message, r.ok ? 'ok' : 'err');
-                  } catch (e) {
-                    onToast((e as Error).message, 'err');
-                  } finally {
-                    setTestingGemini(false);
-                  }
-                }}
-                disabled={testingGemini}
-                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-2.5 py-2 font-bold text-emerald-200 shrink-0"
-              >
-                {testingGemini ? '...' : '🧪 اختبار'}
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={handleSaveAiKey}
+                  className="flex-1 rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-1.5 font-bold text-white"
+                >
+                  حفظ المفاتيح
+                </button>
+                <button
+                  onClick={async () => {
+                    setTestingGemini(true);
+                    setGeminiTestMsg('');
+                    try {
+                      const r = await api.testGeminiKey(geminiKey);
+                      setGeminiTestMsg(r.message);
+                      onToast(r.message, r.ok ? 'ok' : 'err');
+                    } catch (e) {
+                      onToast((e as Error).message, 'err');
+                    } finally {
+                      setTestingGemini(false);
+                    }
+                  }}
+                  disabled={testingGemini}
+                  className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-3 py-1.5 font-bold text-emerald-200 shrink-0"
+                >
+                  {testingGemini ? '...' : '🧪 اختبار'}
+                </button>
+              </div>
             </div>
             <p className="text-slate-400">
               {aiStatus?.geminiConfigured
@@ -320,41 +322,43 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/70 p-4 border border-amber-500/30 space-y-2">
-            <p className="font-black text-amber-300 text-sm">⚡ Groq Llama 4 Vision (التأكيد المزدوج)</p>
-            <div className="flex gap-1.5">
-              <input
+            <p className="font-black text-amber-300 text-sm">⚡ Groq Llama 4 Vision (يدعم تعدد المفاتيح أيضاً)</p>
+            <div className="flex flex-col gap-1.5">
+              <textarea
                 dir="ltr"
-                type="password"
+                rows={2}
                 value={groqKey}
                 onChange={(e) => setGroqKey(e.target.value)}
-                placeholder="gsk_... (من console.groq.com)"
-                className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                placeholder={'gsk_... (مفتاح أو عدة مفاتيح — كل مفتاح في سطر)'}
+                className="w-full rounded-xl bg-slate-900 border border-slate-700 px-3 py-1.5 text-xs font-mono text-white"
               />
-              <button
-                onClick={handleSaveGroqKey}
-                className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 font-bold text-white shrink-0"
-              >
-                حفظ
-              </button>
-              <button
-                onClick={async () => {
-                  setTestingGroq(true);
-                  setGroqTestMsg('');
-                  try {
-                    const r = await api.testGroqKey(groqKey);
-                    setGroqTestMsg(r.message);
-                    onToast(r.message, r.ok ? 'ok' : 'err');
-                  } catch (e) {
-                    onToast((e as Error).message, 'err');
-                  } finally {
-                    setTestingGroq(false);
-                  }
-                }}
-                disabled={testingGroq}
-                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-2.5 py-2 font-bold text-emerald-200 shrink-0"
-              >
-                {testingGroq ? '...' : '🧪 اختبار'}
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  onClick={handleSaveGroqKey}
+                  className="flex-1 rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-1.5 font-bold text-white"
+                >
+                  حفظ المفاتيح
+                </button>
+                <button
+                  onClick={async () => {
+                    setTestingGroq(true);
+                    setGroqTestMsg('');
+                    try {
+                      const r = await api.testGroqKey(groqKey);
+                      setGroqTestMsg(r.message);
+                      onToast(r.message, r.ok ? 'ok' : 'err');
+                    } catch (e) {
+                      onToast((e as Error).message, 'err');
+                    } finally {
+                      setTestingGroq(false);
+                    }
+                  }}
+                  disabled={testingGroq}
+                  className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-3 py-1.5 font-bold text-emerald-200 shrink-0"
+                >
+                  {testingGroq ? '...' : '🧪 اختبار'}
+                </button>
+              </div>
             </div>
             <p className="text-slate-400">
               {(aiStatus as any)?.groqConfigured
