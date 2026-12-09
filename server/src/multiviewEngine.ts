@@ -446,8 +446,8 @@ class MultiViewEngine extends EventEmitter {
 
     args.push(
       '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-      '-f', 'hls', '-hls_time', '2', '-hls_list_size', '6',
-      '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
+      '-f', 'hls', '-hls_time', '3', '-hls_list_size', '10', '-hls_delete_threshold', '6',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
       '-master_pl_name', 'index.m3u8',
       '-var_stream_map', varStreamParts.join(' '),
       '-hls_segment_filename', path.join(outDir, 'stream_%v_seg_%05d.ts'),

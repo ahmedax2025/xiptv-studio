@@ -734,16 +734,18 @@ class ChannelRunner {
     const playlistPath = path.join(hlsChannelDir, 'index.m3u8');
     const segPattern = path.join(hlsChannelDir, 'seg_%05d.ts');
     const hlsFlags = appendMode
-      ? 'delete_segments+append_list+discont_start+omit_endlist+independent_segments'
-      : 'delete_segments+omit_endlist+independent_segments';
+      ? 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file'
+      : 'delete_segments+omit_endlist+independent_segments+temp_file';
 
     const args: string[] = [
       '-f',
       'hls',
       '-hls_time',
-      '2',
+      '4',
       '-hls_list_size',
-      '8',
+      '10',
+      '-hls_delete_threshold',
+      '6',
       '-hls_flags',
       hlsFlags,
       '-hls_segment_filename',
@@ -859,8 +861,9 @@ class ChannelRunner {
         '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
         '-f', 'hls',
         '-hls_time', '4',
-        '-hls_list_size', '8',
-        '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
+        '-hls_list_size', '10',
+        '-hls_delete_threshold', '6',
+        '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
         '-master_pl_name', 'index.m3u8',
         '-var_stream_map', 'v:0,a:0 v:1,a:1 v:2,a:2',
         '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
@@ -1079,7 +1082,8 @@ class ChannelRunner {
       '-f', 'hls',
       '-hls_time', '4',
       '-hls_list_size', '10',
-      '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
+      '-hls_delete_threshold', '6',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
       '-hls_segment_filename', path.join(hlsChannelDir, 'seg_%05d.ts'),
       path.join(hlsChannelDir, 'index.m3u8')
     ];
@@ -1117,8 +1121,8 @@ class ChannelRunner {
         '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop,
         '-b:v:0', '2200k', '-b:v:1', '1000k',
         '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10',
-        '-hls_flags', 'delete_segments+omit_endlist+independent_segments',
+        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
+        '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
         '-master_pl_name', 'index.m3u8',
         '-var_stream_map', 'v:0,a:0,name:720p v:1,a:1,name:480p',
         '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),

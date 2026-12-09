@@ -160,8 +160,9 @@ app.get('/live/:slug.ts', (req, res) => {
 });
 
 // Stable HLS output paths (both /live/:slug/index.m3u8 and /hls/:slug/index.m3u8)
-app.use('/live', streamAccessMiddleware, express.static(HLS_DIR));
-app.use('/hls', streamAccessMiddleware, express.static(HLS_DIR));
+// Disable ETag & Last-Modified so VLC NEVER gets 304 Not Modified on live .m3u8 playlists!
+app.use('/live', streamAccessMiddleware, express.static(HLS_DIR, { etag: false, lastModified: false }));
+app.use('/hls', streamAccessMiddleware, express.static(HLS_DIR, { etag: false, lastModified: false }));
 app.use('/uploads', express.static(path.join(STORAGE_DIR, 'uploads')));
 app.use('/cinema-cache', express.static(CINEMA_CACHE_DIR));
 

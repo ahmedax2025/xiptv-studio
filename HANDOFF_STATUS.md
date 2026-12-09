@@ -10,6 +10,10 @@
 **Default Login**: `admin` / `xiptv2026`
 
 ## Latest Session Additions
+- **VLC HLS Auto-Close Fix (`server/src/playoutEngine.ts`, `server/src/multiviewEngine.ts`, `server/src/index.ts`)**:
+  - Added `+temp_file` to all FFmpeg `-hls_flags` (atomic playlist rename so VLC NEVER reads a 0-byte/half-written `index.m3u8`).
+  - Added `-hls_delete_threshold 6` + `-hls_time 4 -hls_list_size 10` so VLC NEVER hits a 404 on recently rotated `.ts` segments.
+  - Disabled `etag` & `lastModified` on `express.static(HLS_DIR)` so VLC NEVER receives `304 Not Modified` on live `.m3u8` polls.
 - **Zero-Blur Direct Logo Cover (`server/src/playoutEngine.ts`)**:
   - Removed FFmpeg `delogo` blur filter completely so auto-detected foreign logos are covered cleanly by placing our logo PNG directly on top of the detected position with crisp HD quality and zero blur!
 - **True Sample-Accurate Time-Shift Engine (`adelay` + `tpad` in `server/src/playoutEngine.ts`)**:
