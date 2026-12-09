@@ -642,25 +642,12 @@ class ChannelRunner {
       let overlayPos = `W-w-${margin}:${margin}`;
       let spinCenterX = `W-${margin + Math.round(scaleW / 2)}-w/2`;
       let spinY = `${margin}`;
-      let delogoFilter = '';
       if (channel.logo_x >= 0 && channel.logo_y >= 0) {
         const px = Math.max(2, Math.min(w - scaleW - 3, Math.round((channel.logo_x / 100) * w)));
         const py = Math.max(2, Math.min(h - 36, Math.round((channel.logo_y / 100) * h)));
         overlayPos = `${px}:${py}`;
         spinCenterX = `${px + Math.round(scaleW / 2)}-w/2`;
         spinY = `${py}`;
-
-        if ((channel.delogo_w ?? 0) > 0 && (channel.delogo_h ?? 0) > 0) {
-          const dx = Math.max(2, Math.min(w - 24, Math.round(((channel.delogo_x ?? 0) / 100) * w)));
-          const dy = Math.max(2, Math.min(h - 24, Math.round(((channel.delogo_y ?? 0) / 100) * h)));
-          const dw = Math.max(20, Math.min(w - dx - 3, Math.round((channel.delogo_w / 100) * w)));
-          const dh = Math.max(16, Math.min(h - dy - 3, Math.round((channel.delogo_h / 100) * h)));
-          delogoFilter = `delogo=x=${dx}:y=${dy}:w=${dw}:h=${dh}`;
-        } else {
-          const delogoW = Math.min(w - px - 3, Math.max(40, scaleW));
-          const delogoH = Math.min(h - py - 3, Math.max(34, Math.round(scaleW * 0.34)));
-          delogoFilter = `delogo=x=${px}:y=${py}:w=${delogoW}:h=${delogoH}`;
-        }
       } else if (channel.logo_position === 'top-left') {
         overlayPos = `${margin}:${margin}`;
         spinCenterX = `${margin + Math.round(scaleW / 2)}-w/2`;
@@ -695,12 +682,8 @@ class ChannelRunner {
       }
       const isAnimatedInput = anim !== 'none';
       const ovTail = isAnimatedInput ? 'shortest=1' : 'eof_action=repeat:shortest=0';
-      if (delogoFilter) {
-        filters.push(`[${cur}]${delogoFilter}[vprelogo]`);
-        filters.push(`[vprelogo][logo]overlay=${overlayPos}:${ovTail}[vlogo]`);
-      } else {
-        filters.push(`[${cur}][logo]overlay=${overlayPos}:${ovTail}[vlogo]`);
-      }
+      // Direct crisp overlay right on top of the detected foreign logo — ZERO delogo blur!
+      filters.push(`[${cur}][logo]overlay=${overlayPos}:${ovTail}[vlogo]`);
       cur = 'vlogo';
     }
 

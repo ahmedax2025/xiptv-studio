@@ -10,6 +10,8 @@
 **Default Login**: `admin` / `xiptv2026`
 
 ## Latest Session Additions
+- **Zero-Blur Direct Logo Cover (`server/src/playoutEngine.ts`)**:
+  - Removed FFmpeg `delogo` blur filter completely so auto-detected foreign logos are covered cleanly by placing our logo PNG directly on top of the detected position with crisp HD quality and zero blur!
 - **True Sample-Accurate Time-Shift Engine (`adelay` + `tpad` in `server/src/playoutEngine.ts`)**:
   - **Root Cause**: Previous `-itsoffset` + `aresample=48000:async=1:first_pts=0` was completely wiped out on live IPTV streams because `first_pts=0` reset audio PTS back to `0` and independent IPTV MPEG-TS servers have unrelated PTS clocks!
   - **Fix**: Replaced with **physical RAM sample/frame buffering**: `asetpts=PTS-STARTPTS,aresample=48000:async=1,adelay=<ms>:all=1` when delaying Arabic audio (`delayMs > 0`), and `setpts=PTS-STARTPTS,tpad=start_duration=<sec>:start_mode=clone` (+ `adelay` on original stadium audio) when delaying Foreign video (`delayMs < 0`), plus `-max_muxing_queue_size 16384`. Now 100% millisecond-accurate regardless of IPTV server PTS!
