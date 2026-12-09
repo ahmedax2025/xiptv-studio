@@ -6,6 +6,7 @@ import {
   Eye,
   EyeOff,
   Film,
+  FolderOpen,
   KeyRound,
   RefreshCw,
   Scissors,
@@ -14,6 +15,7 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
   Zap
 } from 'lucide-react';
 import { api, formatDuration } from '../api';
@@ -79,6 +81,40 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   const [manualText, setManualText] = useState('');
   const [geminiKey, setGeminiKey] = useState('');
   const [showAiSetup, setShowAiSetup] = useState(false);
+  const [showFolderPicker, setShowFolderPicker] = useState(false);
+  const [folderBrowser, setFolderBrowser] = useState<{
+    currentDir: string;
+    parentDir: string | null;
+    videoCount: number;
+    shortcuts: { label: string; path: string }[];
+    dirs: { name: string; path: string }[];
+  } | null>(null);
+  const [importingFolder, setImportingFolder] = useState(false);
+
+  const openFolderBrowser = async (dir?: string) => {
+    setShowFolderPicker(true);
+    try {
+      const data = await api.browseServerFolders(dir);
+      setFolderBrowser(data);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    }
+  };
+
+  const handleImportPickedFolder = async () => {
+    if (!folderBrowser?.currentDir) return;
+    setImportingFolder(true);
+    try {
+      const res = await api.scanFolder(folderBrowser.currentDir, 'movie');
+      onToast(`تم استيراد ${res.importedCount} فيلم من ${folderBrowser.currentDir} — جاهزة للفحص الفوري!`);
+      setShowFolderPicker(false);
+      await loadData();
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    } finally {
+      setImportingFolder(false);
+    }
+  };
 
   const loadData = useCallback(async () => {
     try {
@@ -206,6 +242,13 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
             <Sparkles className="h-4 w-4" />
             <span>{aiStatus?.activeLabel || 'جاري فحص محرك AI...'}</span>
           </div>
+          <button
+            onClick={() => openFolderBrowser()}
+            className="rounded-xl bg-emerald-600/20 hover:bg-emerald-600/35 border border-emerald-500/40 px-3 py-2 text-xs font-extrabold text-emerald-200 flex items-center gap-1.5"
+          >
+            <FolderOpen className="h-4 w-4 text-emerald-400" />
+            تحديد مجلد من الجهاز / الديسكتوب
+          </button>
           <button
             onClick={() => setShowAiSetup((s) => !s)}
             className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2 text-xs font-bold text-white flex items-center gap-1.5"
@@ -555,6 +598,99 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
           )}
         </div>
       </div>
+
+      {/* Desktop & Drives Visual Folder Picker Modal */}
+      {showFolderPicker && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[#0D111A] border border-emerald-500/40 shadow-2xl overflow-hidden">
+            <div className="p-4 border-b border-slate-800 flex items-center justify-between">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <FolderOpen className="h-4 w-4 text-emerald-400" />
+                اختار مجلد الأفلام من جهازك (الديسكتوب أو أي بارتيشن)
+              </h3>
+              <button
+                onClick={() => setShowFolderPicker(false)}
+                className="rounded-lg bg-slate-800 hover:bg-slate-700 p-1.5 text-slate-300"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {folderBrowser && (
+              <div className="p-4 space-y-3">
+                {/* Quick Shortcuts: Desktop + Drives */}
+                <div className="flex flex-wrap gap-1.5">
+                  {folderBrowser.shortcuts.map((sc) => (
+                    <button
+                      key={sc.path}
+                      onClick={() => openFolderBrowser(sc.path)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border transition ${
+                        folderBrowser.currentDir === sc.path
+                          ? 'bg-emerald-600 border-emerald-400 text-white'
+                          : 'bg-slate-900 border-slate-700 text-slate-300 hover:border-emerald-500'
+                      }`}
+                    >
+                      {sc.label}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Current Path + Video Count */}
+                <div className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 flex items-center justify-between gap-2 text-xs">
+                  <code className="font-mono text-emerald-300 truncate" dir="ltr">
+                    {folderBrowser.currentDir}
+                  </code>
+                  <span className="shrink-0 rounded-md bg-emerald-500/20 text-emerald-300 px-2 py-0.5 font-bold text-[11px]">
+                    {folderBrowser.videoCount} فيديو هنا
+                  </span>
+                </div>
+
+                {/* Subfolders List */}
+                <div className="max-h-72 overflow-y-auto space-y-1 bg-slate-950/60 rounded-xl p-2 border border-slate-800/80">
+                  {folderBrowser.parentDir && (
+                    <button
+                      onClick={() => openFolderBrowser(folderBrowser.parentDir!)}
+                      className="w-full text-right rounded-lg px-3 py-2 text-xs font-bold text-amber-300 hover:bg-slate-800/80 flex items-center gap-2"
+                    >
+                      ⬆️ رجوع للمجلد الأعلى (..)
+                    </button>
+                  )}
+                  {folderBrowser.dirs.length === 0 ? (
+                    <p className="text-center text-xs text-slate-500 py-6">لا توجد مجلدات فرعية هنا</p>
+                  ) : (
+                    folderBrowser.dirs.map((d) => (
+                      <button
+                        key={d.path}
+                        onClick={() => openFolderBrowser(d.path)}
+                        className="w-full text-right rounded-lg px-3 py-2 text-xs font-bold text-slate-200 hover:bg-slate-800/80 flex items-center gap-2"
+                      >
+                        <FolderOpen className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                        <span className="truncate">{d.name}</span>
+                      </button>
+                    ))
+                  )}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    onClick={() => setShowFolderPicker(false)}
+                    className="rounded-xl bg-slate-800 hover:bg-slate-700 px-4 py-2 text-xs font-bold text-slate-300"
+                  >
+                    إلغاء
+                  </button>
+                  <button
+                    onClick={handleImportPickedFolder}
+                    disabled={importingFolder}
+                    className="rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 px-5 py-2 text-xs font-black text-white"
+                  >
+                    {importingFolder ? 'جاري الاستيراد...' : '✅ اعتماد المجلد وجلب أفلامه فوراً'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

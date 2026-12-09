@@ -1702,6 +1702,66 @@ app.delete('/api/content-filter/:mediaId', requireRole('admin', 'operator'), (re
   res.json({ ok: true });
 });
 
+// Local / Desktop / Drives Visual Folder Browser (works on Windows RDP & Ubuntu!)
+app.get('/api/fs/browse', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const requested = String(req.query.dir || '').trim();
+    const homeDir = process.env.USERPROFILE || process.env.HOME || '';
+    const desktopDir = homeDir ? path.join(homeDir, 'Desktop') : '';
+    const shortcuts: { label: string; path: string }[] = [];
+
+    if (desktopDir && fs.existsSync(desktopDir)) {
+      shortcuts.push({ label: '🖥️ سطح المكتب (Desktop)', path: desktopDir });
+    }
+    if (process.platform === 'win32') {
+      for (const letter of 'CDEFGHIJKLMNOPQRSTUVWXYZ') {
+        const drv = `${letter}:\\`;
+        try {
+          if (fs.existsSync(drv)) shortcuts.push({ label: `💾 القرص ${letter}:`, path: drv });
+        } catch {
+          // ignore
+        }
+      }
+    } else {
+      for (const p of ['/mnt', '/media', '/home', '/opt', '/']) {
+        if (fs.existsSync(p)) shortcuts.push({ label: `📁 ${p}`, path: p });
+      }
+    }
+
+    const currentDir = requested && fs.existsSync(requested) ? requested : desktopDir && fs.existsSync(desktopDir) ? desktopDir : shortcuts[0]?.path || process.cwd();
+    const parentDir = path.dirname(currentDir);
+    const dirs: { name: string; path: string }[] = [];
+    let videoCount = 0;
+    const videoExts = new Set(['.mp4', '.mkv', '.mov', '.ts', '.webm', '.avi', '.m4v']);
+
+    try {
+      const entries = fs.readdirSync(currentDir, { withFileTypes: true });
+      for (const e of entries) {
+        if (e.name.startsWith('.') || e.name.startsWith('$')) continue;
+        const full = path.join(currentDir, e.name);
+        if (e.isDirectory()) {
+          dirs.push({ name: e.name, path: full });
+        } else if (e.isFile() && videoExts.has(path.extname(e.name).toLowerCase())) {
+          videoCount++;
+        }
+      }
+    } catch {
+      // permission denied on system folder
+    }
+
+    dirs.sort((a, b) => a.name.localeCompare(b.name));
+    res.json({
+      currentDir,
+      parentDir: parentDir !== currentDir ? parentDir : null,
+      videoCount,
+      shortcuts,
+      dirs: dirs.slice(0, 200)
+    });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
 // Serve Built Frontend in Production
 const clientDistDir = path.join(ROOT_DIR, 'client', 'dist');
 if (fs.existsSync(clientDistDir)) {

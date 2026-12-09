@@ -309,7 +309,15 @@ export const api = {
       method: 'POST'
     }),
   clearMediaContentFilter: (mediaId: string) =>
-    request<{ ok: boolean }>(`/api/content-filter/${mediaId}`, { method: 'DELETE' })
+    request<{ ok: boolean }>(`/api/content-filter/${mediaId}`, { method: 'DELETE' }),
+  browseServerFolders: (dir?: string) =>
+    request<{
+      currentDir: string;
+      parentDir: string | null;
+      videoCount: number;
+      shortcuts: { label: string; path: string }[];
+      dirs: { name: string; path: string }[];
+    }>(`/api/fs/browse${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`)
 };
 
 export function formatDuration(seconds: number): string {
