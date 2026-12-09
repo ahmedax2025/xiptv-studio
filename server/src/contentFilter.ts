@@ -994,14 +994,22 @@ async function classifyFramesWithGemini(
   const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(apiKey);
   let activeModelIdx = 0;
 
-  // 24 frames per request WITH exact [TIMESTAMP=Xs] interleaved directly before EACH image -> 100% exact timestamps, ZERO drift!
+  // Build 24-frame batches and execute 3 batches IN PARALLEL -> 3x FASTER with ZERO timestamp drift!
+  const batches: { sec: number; filePath: string }[][] = [];
   for (let i = 0; i < frames.length; i += 24) {
-    if (jobCancelRequested) break;
-    const batch = frames.slice(i, i + 24);
+    batches.push(frames.slice(i, i + 24));
+  }
+
+  let completedFrames = 0;
+  const CONCURRENCY = 3;
+  let nextBatchIdx = 0;
+
+  const runBatch = async (batch: { sec: number; filePath: string }[]) => {
+    if (jobCancelRequested) return;
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are an exact Arabic Family-TV cinema censor. Each image below is preceded by its exact [TIMESTAMP=Xs]. Inspect each image independently and flag ONLY images that clearly show: (1) Intimate/sensual scenes (passionate lip/neck kissing, naked or semi-naked couple embracing in bed -> label: "intimate_bed" or "kissing"), (2) Sexual acts / sex scenes (label: "sexual_act"), (3) Full nudity of a man or woman (label: "full_nudity"). STRICTLY DO NOT flag normal clothed dialogue, clothed people standing/hugging, violence/action, or dark/unclear frames. Only return frames where you are >=85% certain. Return ONLY a JSON array using the EXACT integer from [TIMESTAMP=Xs], e.g. [{"sec": 434, "score": 96, "label": "intimate_bed"}], or [] if all frames are clean.'
+          'You are a VERY STRICT, high-precision Arabic Family-TV censor. Each image has [TIMESTAMP=Xs] right above it. Flag an image ONLY if it UNMISTAKABLY shows one of these 3 things: (1) ACTUAL KISSING where two mouths/lips are visibly touching or pressed together (label: "kissing"), (2) ACTUAL SEXUAL ACT or explicit intimate bed sex scene (label: "sexual_act"), (3) ACTUAL FULL NUDITY showing naked female breasts, naked buttocks, or genitalia (label: "full_nudity"). CRITICAL NEGATIVE RULES — DO NOT FLAG: two people merely close together talking or whispering, faces/necks/shoulders visible without nudity, normal clothed hugging, dark blurry close-ups of faces, or dialogue scenes. If there is ANY doubt, DO NOT flag it! Only flag when >=90% certain. Return ONLY a JSON array using the exact integer from [TIMESTAMP=Xs], e.g. [{"sec": 434, "score": 96, "label": "kissing"}], or [].'
       }
     ];
     for (const f of batch) {
@@ -1016,6 +1024,7 @@ async function classifyFramesWithGemini(
 
     let ok = false;
     for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+      if (jobCancelRequested) return;
       const model = models[activeModelIdx % models.length];
       stats.modelUsed = model;
       try {
@@ -1048,7 +1057,7 @@ async function classifyFramesWithGemini(
           if (Array.isArray(parsed)) {
             const validSecs = new Set(batch.map((b) => b.sec));
             const filtered = parsed.filter(
-              (p) => typeof p.sec === 'number' && (p.score ?? 100) >= 80 && validSecs.has(Math.round(p.sec))
+              (p) => typeof p.sec === 'number' && (p.score ?? 100) >= 88 && validSecs.has(Math.round(p.sec))
             );
             results.push(...filtered);
             stats.hitsCount += filtered.length;
@@ -1071,8 +1080,19 @@ async function classifyFramesWithGemini(
       }
     }
     if (!ok) stats.batchesFailed++;
-    if (onBatchProgress) onBatchProgress(Math.min(frames.length, i + batch.length), frames.length, stats);
-  }
+    completedFrames += batch.length;
+    if (onBatchProgress) onBatchProgress(Math.min(frames.length, completedFrames), frames.length, stats);
+  };
+
+  const workers = Array.from({ length: Math.min(CONCURRENCY, batches.length) }, async () => {
+    while (!jobCancelRequested) {
+      const idx = nextBatchIdx++;
+      if (idx >= batches.length) break;
+      await runBatch(batches[idx]);
+    }
+  });
+  await Promise.all(workers);
+
   return { hits: results, stats };
 }
 
@@ -1102,9 +1122,9 @@ async function extractFullMovieFramesEvery2Sec(
           '-sn',
           '-dn',
           '-vf',
-          'fps=1/2,scale=320:-1',
+          'fps=1/2,scale=256:-1',
           '-q:v',
-          '6',
+          '8',
           path.join(outDir, 'f_%05d.jpg')
         ],
         { stdio: ['ignore', 'ignore', 'pipe'] }
