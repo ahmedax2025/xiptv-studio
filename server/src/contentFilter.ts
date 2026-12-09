@@ -727,17 +727,59 @@ export interface GeminiScanStats {
   lastError: string;
 }
 
+let cachedGroqModels: string[] = [];
+
 /**
- * Live Groq Vision API Key Test (Llama 4 Scout / Maverick Vision — blazing fast sub-second!)
+ * Dynamically discovers LIVE Vision-capable models from Groq's own /openai/v1/models API!
+ * Never breaks with 404 when Groq updates model IDs!
+ */
+async function discoverGroqModels(apiKey: string): Promise<string[]> {
+  try {
+    const resp = await fetch('https://api.groq.com/openai/v1/models', {
+      headers: { Authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (resp.ok) {
+      const json = (await resp.json()) as { data?: Array<{ id?: string; active?: boolean }> };
+      const all = (json.data || [])
+        .filter((m) => m.active !== false && m.id)
+        .map((m) => String(m.id))
+        .filter((id) => !id.includes('whisper') && !id.includes('tts') && !id.includes('guard'));
+
+      // Prefer Vision/Multimodal models (llama-4 / vision / scout / maverick / qwen-vl / pixtral)
+      const ranked = all.sort((a, b) => {
+        const score = (s: string) => {
+          const l = s.toLowerCase();
+          if (l.includes('scout') || l.includes('vision') || l.includes('vl')) return 100;
+          if (l.includes('llama-4') || l.includes('maverick')) return 95;
+          if (l.includes('pixtral') || l.includes('multimodal')) return 90;
+          return 10;
+        };
+        return score(b) - score(a);
+      });
+      const visionOnly = ranked.filter((s) => /scout|maverick|llama-4|vision|vl|pixtral|multimodal/i.test(s));
+      const picked = visionOnly.length > 0 ? visionOnly : ranked;
+      if (picked.length > 0) {
+        cachedGroqModels = picked.slice(0, 6);
+        return cachedGroqModels;
+      }
+    }
+  } catch {
+    // fallback below
+  }
+  return cachedGroqModels.length > 0
+    ? cachedGroqModels
+    : ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.2-11b-vision-preview'];
+}
+
+/**
+ * Live Groq Vision API Key Test (auto-discovers live Groq Vision models!)
  */
 export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
   const apiKey = (overrideKey || getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
   if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Groq API بعد.' };
 
-  const models = [
-    'meta-llama/llama-4-scout-17b-16e-instruct',
-    'meta-llama/llama-4-maverick-17b-128e-instruct'
-  ];
+  const models = await discoverGroqModels(apiKey);
   let lastErr = '';
   for (const model of models) {
     try {
@@ -756,6 +798,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
         signal: AbortSignal.timeout(12000)
       });
       if (resp.ok) {
+        cachedGroqModels = [model, ...models.filter((m) => m !== model)];
         return { ok: true, model, message: `✅ مفتاح Groq Vision شغّال 100% على ${model}!` };
       }
       const txt = await resp.text().catch(() => '');
@@ -784,7 +827,8 @@ async function classifyFramesWithGroq(
   const hits: { sec: number; score: number; label: string }[] = [];
   let framesChecked = 0;
   let lastError = '';
-  const model = 'meta-llama/llama-4-scout-17b-16e-instruct';
+  const groqModels = cachedGroqModels.length > 0 ? cachedGroqModels : await discoverGroqModels(apiKey);
+  const model = groqModels[0] || 'meta-llama/llama-4-scout-17b-16e-instruct';
 
   for (let i = 0; i < frames.length; i += 5) {
     if (jobCancelRequested) break;
