@@ -656,7 +656,7 @@ async function classifyFramesWithGemini(
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are an ultra-accurate Arabic family-cinema content filter. Inspect each numbered frame carefully. Identify ONLY the exact frames showing: (1) explicit nudity, underwear/lingerie sexual scenes, or sexual acts, OR (2) passionate/intimate lip-to-lip kissing. Do NOT flag normal dialogue, regular faces, action, or story scenes. Return ONLY a JSON array like [{"sec": 123, "score": 96, "label": "kissing"}] or [{"sec": 456, "score": 99, "label": "explicit"}], or [] if clean. Frame timestamps in seconds: ' +
+          'You are a strict Arabic Family-TV (MBC/OSN) cinema censor. Inspect each numbered frame carefully. Flag EVERY frame showing ANY of the following: (1) explicit nudity or sexual acts, (2) lip-to-lip kissing OR sensual neck/shoulder kissing, (3) intimate bedroom/bed scenes (bare-shoulder or shirtless couples in bed, sensual caressing, implied sexual intimacy, passionate expressions in bed), (4) sexual lingerie/underwear/stripping/shower scenes. Do NOT flag normal clothed dialogue, action, violence, or story scenes. Return ONLY a JSON array like [{"sec": 435, "score": 97, "label": "intimate_bed"}] or [{"sec": 120, "score": 95, "label": "kissing"}] or [{"sec": 300, "score": 99, "label": "explicit"}], or [] if clean. Frame timestamps in seconds: ' +
           batch.map((f, idx) => `#${idx + 1}=${f.sec}s`).join(', ')
       }
     ];
@@ -1342,13 +1342,13 @@ async function scanAndExportSingleFile(
       const subHits = scanSubtitleCuesForVideo(file.filePath);
       if (subHits.length > 0) exactHits.push(...subHits);
 
-      // 2C) Gemini 2.0/2.5 Flash Vision (BLOCK_NONE) for kissing + explicit verification with LIVE telemetry!
+      // 2C) Gemini 2.0/2.5 Flash Vision (BLOCK_NONE) for intimate bed, neck/lip kissing + explicit scenes (every 4s!)
       let gemSummary = '';
       if (geminiKey && allFrames.length > 0) {
-        const step = Math.max(2, Math.ceil(allFrames.length / 320));
+        const step = Math.max(2, Math.ceil(allFrames.length / 760));
         const geminiSample = allFrames.filter((_f, idx) => idx % step === 0);
         file.status = 'ai_checking';
-        file.stageText = `Gemini Vision AI: جاري فحص القبلات والمشاهد (0 / ${geminiSample.length} فريم)...`;
+        file.stageText = `Gemini Vision AI: جاري فحص القبلات والمشاهد الحميمة (0 / ${geminiSample.length} فريم)...`;
         activeJob.currentStage = `${file.fileName} — Gemini Vision AI (${geminiSample.length} فريم)...`;
         updateOverall();
 
@@ -1410,9 +1410,13 @@ async function scanAndExportSingleFile(
         reason:
           topLabel === 'kissing'
             ? 'Gemini AI: لقطة قبلة'
+            : topLabel === 'intimate_bed'
+            ? 'Gemini AI: مشهد حميمي/سرير'
+            : topLabel === 'subtitle_cue'
+            ? 'Subtitle AI: إشارة صوتية حميمة'
             : aiStatus.activeEngine === 'nudenet'
             ? `NudeNet AI: ${topLabel}`
-            : 'لقطة غير عائلية مؤكدة',
+            : `AI: ${topLabel || 'لقطة غير عائلية مؤكدة'}`,
         enabled: true
       });
     }
