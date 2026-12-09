@@ -693,7 +693,8 @@ export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: 
   const apiKey = (overrideKey || getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
   if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Gemini API بعد.' };
 
-  for (const model of ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash']) {
+  let lastErr = '';
+  for (const model of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite']) {
     try {
       const resp = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -711,14 +712,15 @@ export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: 
         return { ok: true, model, message: `✅ مفتاح Gemini شغّال 100% على موديل ${model}!` };
       }
       const errBody = await resp.text().catch(() => '');
+      lastErr = `${model} (${resp.status}): ${errBody.slice(0, 140)}`;
       if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
-        return { ok: false, model, message: `❌ المفتاح غير صالح أو مرفوض (${resp.status}): ${errBody.slice(0, 140)}` };
+        return { ok: false, model, message: `❌ المفتاح مرفوض (${resp.status}): ${errBody.slice(0, 140)}` };
       }
     } catch (e) {
       return { ok: false, model, message: `❌ تعذر الاتصال بـ Google AI: ${(e as Error).message}` };
     }
   }
-  return { ok: false, model: '', message: '❌ فشل الاتصال بجميع موديلات Gemini (ربما حد الاستخدام 429 ممتلئ).' };
+  return { ok: false, model: '', message: `❌ فشل الاتصال: ${lastErr}` };
 }
 
 /**
@@ -775,7 +777,7 @@ async function classifyFramesWithGemini(
   if (frames.length === 0) return { hits: [], stats };
 
   const results: { sec: number; score: number; label: string }[] = [];
-  const models = ['gemini-2.0-flash', 'gemini-2.5-flash'];
+  const models = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-2.0-flash-lite'];
   let activeModelIdx = 0;
 
   // 60 frames per request = only ~12 requests for a full 50-min episode (stays under Free-Tier 15 RPM -> ZERO 429 skips!)
