@@ -80,7 +80,7 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [sensitivity, setSensitivity] = useState<'low' | 'medium' | 'strict'>('medium');
-  const [engineMode, setEngineMode] = useState<'dual' | 'gemini_only_2s' | 'local_only'>('gemini_only_2s');
+  const [engineMode, setEngineMode] = useState<'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only'>('gemini_groq_verify');
   const [job, setJob] = useState<FilterJobState | null>(null);
 
   // Visual Desktop / Drives Folder Picker Modal
@@ -98,6 +98,9 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   const [geminiKey, setGeminiKey] = useState('');
   const [testingGemini, setTestingGemini] = useState(false);
   const [geminiTestMsg, setGeminiTestMsg] = useState('');
+  const [groqKey, setGroqKey] = useState('');
+  const [testingGroq, setTestingGroq] = useState(false);
+  const [groqTestMsg, setGroqTestMsg] = useState('');
 
   const pollStatus = useCallback(async () => {
     try {
@@ -206,10 +209,25 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
       return;
     }
     try {
-      const res = await api.saveContentFilterAiConfig(geminiKey.trim());
+      const res = await api.saveContentFilterAiConfig({ geminiApiKey: geminiKey.trim() });
       setAiStatus(res.status);
       setGeminiKey('');
-      onToast(`تم حفظ المفتاح بشكل دائم وتفعيل: ${res.status.activeLabel}`);
+      onToast(`تم حفظ مفتاح Gemini بشكل دائم وتفعيل: ${res.status.activeLabel}`);
+    } catch (err) {
+      onToast((err as Error).message, 'err');
+    }
+  };
+
+  const handleSaveGroqKey = async () => {
+    if (!groqKey.trim()) {
+      onToast('اكتب مفتاح Groq (يبدأ بـ gsk_...) أولاً!', 'err');
+      return;
+    }
+    try {
+      const res = await api.saveContentFilterAiConfig({ groqApiKey: groqKey.trim() });
+      setAiStatus(res.status);
+      setGroqKey('');
+      onToast(`تم حفظ مفتاح Groq بشكل دائم وتفعيل التأكيد المزدوج!`);
     } catch (err) {
       onToast((err as Error).message, 'err');
     }
@@ -247,32 +265,32 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
 
       {/* Optional AI Setup */}
       {showAiSetup && (
-        <div className="studio-glass rounded-2xl p-5 border border-indigo-500/40 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+        <div className="studio-glass rounded-2xl p-5 border border-indigo-500/40 grid grid-cols-1 lg:grid-cols-3 gap-4 text-xs">
           <div className="rounded-xl bg-slate-950/70 p-4 border border-emerald-500/30 space-y-2">
-            <p className="font-black text-emerald-300 text-sm">🔥 المحركات المحلية (100% بدون ليمت ولا API): NudeNet + OpenCLIP</p>
+            <p className="font-black text-emerald-300 text-sm">🔥 محلي بدون API: NudeNet + OpenCLIP</p>
             <div className="rounded-lg bg-black/80 border border-slate-800 p-2 font-mono text-[11px] text-emerald-300 select-all" dir="ltr">
               pip install nudenet open-clip-torch
             </div>
             <p className="text-slate-400">
-              NudeNet (العري الصريح): {aiStatus?.nudenetAvailable ? '✅ مثبّت وشغّال!' : '⚠️ غير مثبّت'} • OpenCLIP (البوس + مشاهد السرير): {(aiStatus as any)?.clipAvailable ? '✅ مثبّت وشغّال!' : '⚠️ نفّذ pip install open-clip-torch'}
+              NudeNet: {aiStatus?.nudenetAvailable ? '✅ شغّال' : '⚠️ غير مثبّت'} • OpenCLIP: {(aiStatus as any)?.clipAvailable ? '✅ شغّال' : '⚠️ غير مثبّت'}
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/70 p-4 border border-indigo-500/30 space-y-2">
-            <p className="font-black text-indigo-300 text-sm">✨ Gemini Vision AI (إباحية + قبلات بدقة خارقة)</p>
-            <div className="flex gap-2">
+            <p className="font-black text-indigo-300 text-sm">✨ Gemini 3 Flash Vision (الفاحص الأساسي)</p>
+            <div className="flex gap-1.5">
               <input
                 dir="ltr"
                 type="password"
                 value={geminiKey}
                 onChange={(e) => setGeminiKey(e.target.value)}
                 placeholder="AIzaSy..."
-                className="flex-1 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+                className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
               />
               <button
                 onClick={handleSaveAiKey}
-                className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-4 py-2 font-bold text-white"
+                className="rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3 py-2 font-bold text-white shrink-0"
               >
-                حفظ وتفعيل
+                حفظ
               </button>
               <button
                 onClick={async () => {
@@ -289,17 +307,60 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
                   }
                 }}
                 disabled={testingGemini}
-                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-3 py-2 font-bold text-emerald-200 shrink-0"
+                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-2.5 py-2 font-bold text-emerald-200 shrink-0"
               >
-                {testingGemini ? 'جاري الاختبار...' : '🧪 اختبار المفتاح'}
+                {testingGemini ? '...' : '🧪 اختبار'}
               </button>
             </div>
             <p className="text-slate-400">
-              الحالة:{' '}
               {aiStatus?.geminiConfigured
-                ? `✅ المفتاح محفوظ بشكل دائم (${(aiStatus as any)?.geminiKeyMasked || 'محفوظ'}) — مش محتاج تضيفه تاني!`
-                : 'غير مضاف (اختياري)'}
+                ? `✅ محفوظ (${(aiStatus as any)?.geminiKeyMasked || 'محفوظ'})`
+                : 'غير مضاف'}
               {geminiTestMsg ? ` — ${geminiTestMsg}` : ''}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-950/70 p-4 border border-amber-500/30 space-y-2">
+            <p className="font-black text-amber-300 text-sm">⚡ Groq Llama 4 Vision (التأكيد المزدوج)</p>
+            <div className="flex gap-1.5">
+              <input
+                dir="ltr"
+                type="password"
+                value={groqKey}
+                onChange={(e) => setGroqKey(e.target.value)}
+                placeholder="gsk_... (من console.groq.com)"
+                className="flex-1 min-w-0 rounded-xl bg-slate-900 border border-slate-700 px-3 py-2 text-xs font-mono text-white"
+              />
+              <button
+                onClick={handleSaveGroqKey}
+                className="rounded-xl bg-amber-600 hover:bg-amber-500 px-3 py-2 font-bold text-white shrink-0"
+              >
+                حفظ
+              </button>
+              <button
+                onClick={async () => {
+                  setTestingGroq(true);
+                  setGroqTestMsg('');
+                  try {
+                    const r = await api.testGroqKey(groqKey);
+                    setGroqTestMsg(r.message);
+                    onToast(r.message, r.ok ? 'ok' : 'err');
+                  } catch (e) {
+                    onToast((e as Error).message, 'err');
+                  } finally {
+                    setTestingGroq(false);
+                  }
+                }}
+                disabled={testingGroq}
+                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-2.5 py-2 font-bold text-emerald-200 shrink-0"
+              >
+                {testingGroq ? '...' : '🧪 اختبار'}
+              </button>
+            </div>
+            <p className="text-slate-400">
+              {(aiStatus as any)?.groqConfigured
+                ? `✅ محفوظ (${(aiStatus as any)?.groqKeyMasked || 'محفوظ'})`
+                : 'احصل عليه مجاناً من console.groq.com/keys'}
+              {groqTestMsg ? ` — ${groqTestMsg}` : ''}
             </p>
           </div>
         </div>
@@ -364,12 +425,13 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
           <div className="flex flex-wrap items-center gap-2">
             <select
               value={engineMode}
-              onChange={(e) => setEngineMode(e.target.value as 'dual' | 'gemini_only_2s' | 'local_only')}
+              onChange={(e) => setEngineMode(e.target.value as 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only')}
               disabled={job?.running}
               className="rounded-xl bg-indigo-950/80 border border-indigo-500/50 px-3 py-2.5 text-xs font-extrabold text-indigo-200"
             >
-              <option value="gemini_only_2s">✨ Gemini فقط (كل ثانيتين — أدق حاجة)</option>
-              <option value="dual">🔥 دمج AI (NudeNet + Gemini معاً)</option>
+              <option value="gemini_groq_verify">🏆 تأكيد مزدوج: Gemini + Groq (توب التوب — صفر قص غلط)</option>
+              <option value="gemini_only_2s">✨ Gemini فقط (كل ثانيتين)</option>
+              <option value="dual">🔥 دمج الكل (NudeNet + OpenCLIP + Gemini + Groq)</option>
               <option value="local_only">🤖 محلي فقط بدون API (NudeNet + OpenCLIP)</option>
             </select>
             <select

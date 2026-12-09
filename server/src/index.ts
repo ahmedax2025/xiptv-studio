@@ -23,9 +23,11 @@ import {
   saveMediaFilterRanges,
   scanMediaFast,
   setGeminiFilterApiKey,
+  setGroqFilterApiKey,
   startFolderFilterJob,
   stopFolderFilterJob,
   testGeminiApiKeyLive,
+  testGroqApiKeyLive,
   type CutRange
 } from './contentFilter.js';
 import { autoMountAllOnBoot } from './remoteStorage.js';
@@ -1642,6 +1644,9 @@ app.post('/api/content-filter/ai-config', requireRole('admin'), (req, res) => {
   if (typeof req.body?.geminiApiKey === 'string') {
     setGeminiFilterApiKey(req.body.geminiApiKey);
   }
+  if (typeof req.body?.groqApiKey === 'string') {
+    setGroqFilterApiKey(req.body.groqApiKey);
+  }
   resetAiEngineCache();
   res.json({ ok: true, status: detectAiEngineStatus() });
 });
@@ -1649,6 +1654,12 @@ app.post('/api/content-filter/ai-config', requireRole('admin'), (req, res) => {
 app.post('/api/content-filter/test-gemini', requireRole('admin', 'operator'), async (req, res) => {
   const key = typeof req.body?.geminiApiKey === 'string' && req.body.geminiApiKey.trim() ? req.body.geminiApiKey.trim() : undefined;
   const result = await testGeminiApiKeyLive(key);
+  res.json(result);
+});
+
+app.post('/api/content-filter/test-groq', requireRole('admin', 'operator'), async (req, res) => {
+  const key = typeof req.body?.groqApiKey === 'string' && req.body.groqApiKey.trim() ? req.body.groqApiKey.trim() : undefined;
+  const result = await testGroqApiKeyLive(key);
   res.json(result);
 });
 
@@ -1730,7 +1741,9 @@ app.post('/api/content-filter/job/start', requireRole('admin', 'operator'), (req
     const sens = req.body?.sensitivity === 'low' || req.body?.sensitivity === 'strict' ? req.body.sensitivity : 'medium';
     const selectedFiles = Array.isArray(req.body?.selectedFiles) ? (req.body.selectedFiles as string[]) : undefined;
     const engineMode =
-      req.body?.engineMode === 'gemini_only_2s' || req.body?.engineMode === 'local_only'
+      req.body?.engineMode === 'gemini_only_2s' ||
+      req.body?.engineMode === 'gemini_groq_verify' ||
+      req.body?.engineMode === 'local_only'
         ? req.body.engineMode
         : 'dual';
     const job = startFolderFilterJob(inputDir, outputDir, sens, selectedFiles, engineMode);

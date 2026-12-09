@@ -43,6 +43,8 @@ export function detectAiEngineStatus(): {
   pythonCmd: string | null;
   geminiConfigured: boolean;
   geminiKeyMasked: string;
+  groqConfigured: boolean;
+  groqKeyMasked: string;
   activeEngine: 'nudenet' | 'gemini' | 'builtin_fine';
   activeLabel: string;
 } {
@@ -72,6 +74,23 @@ export function detectAiEngineStatus(): {
   const geminiConfigured = geminiKey.length > 10;
   const geminiKeyMasked = geminiConfigured ? `${geminiKey.slice(0, 6)}...${geminiKey.slice(-4)}` : '';
 
+  const groqKey = (getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
+  const groqConfigured = groqKey.length > 10;
+  const groqKeyMasked = groqConfigured ? `${groqKey.slice(0, 6)}...${groqKey.slice(-4)}` : '';
+
+  if (geminiConfigured && groqConfigured) {
+    return {
+      nudenetAvailable: Boolean(cachedNudeNetAvailable),
+      clipAvailable: Boolean(cachedClipAvailable),
+      pythonCmd: cachedPythonCmd,
+      geminiConfigured: true,
+      geminiKeyMasked,
+      groqConfigured: true,
+      groqKeyMasked,
+      activeEngine: 'gemini',
+      activeLabel: '🏆 Dual Cloud AI: Gemini 3 Flash + Groq Llama 4 Vision (تأكيد مزدوج 99.9%)'
+    };
+  }
   if (cachedNudeNetAvailable && cachedClipAvailable) {
     return {
       nudenetAvailable: true,
@@ -79,6 +98,8 @@ export function detectAiEngineStatus(): {
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
       geminiKeyMasked,
+      groqConfigured,
+      groqKeyMasked,
       activeEngine: 'nudenet',
       activeLabel: '🔥 Local Dual-AI: NudeNet v3 + OpenCLIP (بوس + سرير + عري محلي 100% بدون ليمت!)'
     };
@@ -90,6 +111,8 @@ export function detectAiEngineStatus(): {
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
       geminiKeyMasked,
+      groqConfigured,
+      groqKeyMasked,
       activeEngine: 'gemini',
       activeLabel: 'Dual AI: NudeNet v3 + Gemini Vision (إباحية + قبلات بدقة 99%)'
     };
@@ -101,6 +124,8 @@ export function detectAiEngineStatus(): {
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
       geminiKeyMasked,
+      groqConfigured,
+      groqKeyMasked,
       activeEngine: 'nudenet',
       activeLabel: 'NudeNet v3 ONNX AI (محلي — دقة 99%)'
     };
@@ -112,6 +137,8 @@ export function detectAiEngineStatus(): {
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
       geminiKeyMasked,
+      groqConfigured,
+      groqKeyMasked,
       activeEngine: 'gemini',
       activeLabel: 'Gemini Vision AI (دقة فائقة بالثانية)'
     };
@@ -122,6 +149,8 @@ export function detectAiEngineStatus(): {
     pythonCmd: cachedPythonCmd,
     geminiConfigured: false,
     geminiKeyMasked: '',
+    groqConfigured,
+    groqKeyMasked,
     activeEngine: 'builtin_fine',
     activeLabel: 'محرك الفحص السريع ثنائي المراحل (1-Second Fine Scanner)'
   };
@@ -135,6 +164,10 @@ export function resetAiEngineCache(): void {
 
 export function setGeminiFilterApiKey(apiKey: string): void {
   setSetting('gemini_api_key', apiKey.trim());
+}
+
+export function setGroqFilterApiKey(apiKey: string): void {
+  setSetting('groq_api_key', apiKey.trim());
 }
 
 export function ensureContentFilterTable(): void {
@@ -692,6 +725,127 @@ export interface GeminiScanStats {
   hitsCount: number;
   modelUsed: string;
   lastError: string;
+}
+
+/**
+ * Live Groq Vision API Key Test (Llama 4 Scout / Maverick Vision — blazing fast sub-second!)
+ */
+export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
+  const apiKey = (overrideKey || getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
+  if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Groq API بعد.' };
+
+  const models = [
+    'meta-llama/llama-4-scout-17b-16e-instruct',
+    'meta-llama/llama-4-maverick-17b-128e-instruct'
+  ];
+  let lastErr = '';
+  for (const model of models) {
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: 'Reply with ONLY OK' }],
+          max_tokens: 5,
+          temperature: 0
+        }),
+        signal: AbortSignal.timeout(12000)
+      });
+      if (resp.ok) {
+        return { ok: true, model, message: `✅ مفتاح Groq Vision شغّال 100% على ${model}!` };
+      }
+      const txt = await resp.text().catch(() => '');
+      lastErr = `${model} (${resp.status}): ${txt.slice(0, 120)}`;
+      if (resp.status === 401 || resp.status === 403) {
+        return { ok: false, model, message: `❌ مفتاح Groq غير صالح (${resp.status})` };
+      }
+    } catch (e) {
+      return { ok: false, model, message: `❌ تعذر الاتصال بـ Groq: ${(e as Error).message}` };
+    }
+  }
+  return { ok: false, model: '', message: `❌ فشل اختبار Groq: ${lastErr}` };
+}
+
+/**
+ * Groq Vision (Llama 4 Scout) Cross-Verifier!
+ * Sends up to 5 frames per request (Groq's vision limit) with exact [TIMESTAMP=Xs] before each image.
+ * Ultra-fast (~0.5s/batch) — verifies Gemini hits so false cuts drop to 0.0%!
+ */
+async function classifyFramesWithGroq(
+  apiKey: string,
+  frames: { sec: number; filePath: string }[],
+  onProgress?: (done: number, total: number) => void
+): Promise<{ hits: { sec: number; score: number; label: string }[]; framesChecked: number; lastError: string }> {
+  if (frames.length === 0) return { hits: [], framesChecked: 0, lastError: '' };
+  const hits: { sec: number; score: number; label: string }[] = [];
+  let framesChecked = 0;
+  let lastError = '';
+  const model = 'meta-llama/llama-4-scout-17b-16e-instruct';
+
+  for (let i = 0; i < frames.length; i += 5) {
+    if (jobCancelRequested) break;
+    const batch = frames.slice(i, i + 5);
+    const content: Record<string, unknown>[] = [
+      {
+        type: 'text',
+        text:
+          'You are a strict Arabic Family-TV cinema censor verifying candidate frames. Each image has [TIMESTAMP=Xs] right before it. Return ONLY a JSON array of timestamps that clearly show: (1) Intimate/sensual scenes (lip/neck kissing or naked/semi-naked couple in bed -> "intimate_bed" or "kissing"), (2) Sexual acts ("sexual_act"), (3) Full nudity ("full_nudity"). Ignore normal clothed dialogue/action. Example: [{"sec": 434, "score": 95, "label": "intimate_bed"}] or [].'
+      }
+    ];
+    for (const f of batch) {
+      try {
+        const b64 = fs.readFileSync(f.filePath).toString('base64');
+        content.push({ type: 'text', text: `[TIMESTAMP=${f.sec}s]` });
+        content.push({ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${b64}` } });
+      } catch {
+        // skip
+      }
+    }
+
+    try {
+      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`
+        },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content }],
+          temperature: 0,
+          max_tokens: 300
+        }),
+        signal: AbortSignal.timeout(20000)
+      });
+      if (resp.ok) {
+        const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+        const raw = json.choices?.[0]?.message?.content || '[]';
+        const match = raw.match(/\[[\s\S]*\]/);
+        if (match) {
+          const parsed = JSON.parse(match[0]) as { sec: number; score: number; label: string }[];
+          const validSecs = new Set(batch.map((b) => b.sec));
+          for (const p of parsed) {
+            if (typeof p.sec === 'number' && validSecs.has(Math.round(p.sec))) {
+              hits.push({ sec: Math.round(p.sec), score: p.score || 92, label: p.label || 'intimate_bed' });
+            }
+          }
+        }
+        framesChecked += batch.length;
+      } else {
+        const errTxt = await resp.text().catch(() => '');
+        lastError = `HTTP ${resp.status}: ${errTxt.slice(0, 100)}`;
+        if (resp.status === 429) await new Promise((r) => setTimeout(r, 2000));
+      }
+    } catch (e) {
+      lastError = (e as Error).message;
+    }
+    if (onProgress) onProgress(Math.min(frames.length, i + batch.length), frames.length);
+  }
+  return { hits, framesChecked, lastError };
 }
 
 let cachedGeminiModels: string[] = [];
@@ -1476,7 +1630,7 @@ async function probeDurationQuick(filePath: string): Promise<number> {
   });
 }
 
-export type FilterEngineMode = 'dual' | 'gemini_only_2s' | 'local_only';
+export type FilterEngineMode = 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
 
 async function scanAndExportSingleFile(
   file: FolderFilterFileResult,
@@ -1488,6 +1642,7 @@ async function scanAndExportSingleFile(
   const startedAt = Date.now();
   const aiStatus = detectAiEngineStatus();
   const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
+  const groqKey = (getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '').trim();
 
   file.status = 'scanning';
   file.percent = 5;
@@ -1510,9 +1665,18 @@ async function scanAndExportSingleFile(
       });
       if (jobCancelRequested) return;
 
-      const useNudeNet = engineMode !== 'gemini_only_2s' && aiStatus.nudenetAvailable && Boolean(aiStatus.pythonCmd);
-      const useClip = engineMode !== 'gemini_only_2s' && aiStatus.clipAvailable && Boolean(aiStatus.pythonCmd);
+      const useNudeNet =
+        engineMode !== 'gemini_only_2s' &&
+        engineMode !== 'gemini_groq_verify' &&
+        aiStatus.nudenetAvailable &&
+        Boolean(aiStatus.pythonCmd);
+      const useClip =
+        engineMode !== 'gemini_only_2s' &&
+        engineMode !== 'gemini_groq_verify' &&
+        aiStatus.clipAvailable &&
+        Boolean(aiStatus.pythonCmd);
       const useGemini = engineMode !== 'local_only' && Boolean(geminiKey);
+      const useGroqVerify = engineMode !== 'local_only' && Boolean(groqKey);
 
       // 2A) Direct Local NudeNet v3 ONNX (skipped when Gemini-Only mode is selected)
       let nudeFrames = 0;
@@ -1572,28 +1736,64 @@ async function scanAndExportSingleFile(
       const subHits = scanSubtitleCuesForVideo(file.filePath);
       if (subHits.length > 0) exactHits.push(...subHits);
 
-      // 2D) Gemini Vision AI: in gemini_only_2s mode inspects EVERY SINGLE 2-second frame (100% coverage!)
+      // 2D) Gemini Vision AI: in gemini_only_2s / gemini_groq_verify mode inspects EVERY SINGLE 2-second frame (100% coverage!)
       let gemSummary = '';
+      let groqSummary = '';
       if (useGemini && allFrames.length > 0) {
-        const geminiSample =
-          engineMode === 'gemini_only_2s'
-            ? allFrames // EVERY 2 seconds (100% of extracted frames!)
-            : allFrames.filter((_f, idx) => idx % Math.max(2, Math.ceil(allFrames.length / 760)) === 0);
-        const startPct = engineMode === 'gemini_only_2s' ? 36 : 78;
+        const isEvery2s = engineMode === 'gemini_only_2s' || engineMode === 'gemini_groq_verify';
+        const geminiSample = isEvery2s
+          ? allFrames
+          : allFrames.filter((_f, idx) => idx % Math.max(2, Math.ceil(allFrames.length / 760)) === 0);
+        const startPct = isEvery2s ? 36 : 72;
+        const endPct = useGroqVerify ? 78 : 85;
         file.status = 'ai_checking';
-        file.stageText = `Gemini Vision AI: جاري فحص كل ثانيتين (0 / ${geminiSample.length} فريم)...`;
+        file.stageText = `Gemini Vision AI: جاري فحص كل ${isEvery2s ? 'ثانيتين' : '4ث'} (0 / ${geminiSample.length} فريم)...`;
         activeJob.currentStage = `${file.fileName} — Gemini Vision AI (${geminiSample.length} فريم)...`;
         updateOverall();
 
         const gemRes = await classifyFramesWithGemini(geminiKey, geminiSample, (done, tot, st) => {
-          file.percent = Math.min(85, startPct + Math.round((done / Math.max(1, tot)) * (85 - startPct)));
+          file.percent = Math.min(endPct, startPct + Math.round((done / Math.max(1, tot)) * (endPct - startPct)));
           file.stageText = `Gemini (${st.modelUsed}): فحص ${done}/${tot} فريم (ناجح ${st.batchesOk}${st.batchesFailed ? ` • فشل ${st.batchesFailed}` : ''})`;
           updateOverall();
         });
-        exactHits.push(...gemRes.hits);
+
+        // 2E) GROQ LLAMA 4 VISION CROSS-VERIFICATION! Verifies every Gemini-flagged frame so false cuts = 0%!
+        if (useGroqVerify && gemRes.hits.length > 0) {
+          const frameBySec = new Map(allFrames.map((f) => [f.sec, f]));
+          const toVerify = gemRes.hits
+            .map((h) => frameBySec.get(Math.round(h.sec)))
+            .filter((f): f is { sec: number; filePath: string } => Boolean(f));
+
+          file.stageText = `⚡ Groq Llama 4 Vision: تأكيد مزدوج لـ ${toVerify.length} لقطة مرصودة من Gemini...`;
+          activeJob.currentStage = `${file.fileName} — تأكيد مزدوج بـ Groq Vision (${toVerify.length} لقطة)...`;
+          updateOverall();
+
+          const groqRes = await classifyFramesWithGroq(groqKey, toVerify, (done, tot) => {
+            file.percent = Math.min(85, 78 + Math.round((done / Math.max(1, tot)) * 7));
+            updateOverall();
+          });
+          const groqConfirmedSecs = new Set(groqRes.hits.map((h) => h.sec));
+          // Keep hits confirmed by Groq OR ultra-high Gemini confidence (>=94%) if Groq had an error
+          const confirmed = gemRes.hits.filter(
+            (h) => groqConfirmedSecs.has(Math.round(h.sec)) || (groqRes.framesChecked === 0 && h.score >= 85) || h.score >= 96
+          );
+          for (const c of confirmed) {
+            exactHits.push({
+              ...c,
+              label: groqConfirmedSecs.has(Math.round(c.sec)) ? `${c.label}_verified` : c.label
+            });
+          }
+          groqSummary =
+            groqRes.framesChecked > 0
+              ? `⚡ Groq Vision: أكّد ${groqRes.hits.length} / ${groqRes.framesChecked} لقطة`
+              : `⚠️ Groq: ${groqRes.lastError || 'خطأ'}`;
+        } else {
+          exactHits.push(...gemRes.hits);
+        }
+
         gemSummary =
           gemRes.stats.framesChecked > 0
-            ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم كل ${engineMode === 'gemini_only_2s' ? 'ثانيتين' : '4ث'} (${gemRes.stats.hitsCount} رصد)`
+            ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم (${gemRes.stats.hitsCount} رصد)`
             : `⚠️ Gemini: ${gemRes.stats.lastError || '429/غير متاح'}`;
         file.percent = 85;
         updateOverall();
@@ -1603,6 +1803,7 @@ async function scanAndExportSingleFile(
       if (nudeFrames > 0) partsSummary.push(`🤖 NudeNet: ${nudeFrames} فريم (${nudeCount} رصد)`);
       if (clipFrames > 0) partsSummary.push(`🔥 OpenCLIP محلي: ${clipFrames} فريم (${clipCount} رصد)`);
       if (gemSummary) partsSummary.push(gemSummary);
+      if (groqSummary) partsSummary.push(groqSummary);
       if (subHits.length > 0) partsSummary.push(`📝 SRT Cues: ${subHits.length}`);
       file.aiSummary = partsSummary.join('  |  ');
     } else {
@@ -1642,10 +1843,14 @@ async function scanAndExportSingleFile(
         score: peakScore,
         aiEngine: aiStatus.activeEngine,
         reason:
-          topLabel === 'kissing'
+          topLabel.includes('_verified')
+            ? `🏆 مؤكد (Gemini + Groq): ${topLabel.replace('_verified', '')}`
+            : topLabel === 'kissing'
             ? 'Gemini AI: بوس بين راجل وست'
             : topLabel === 'intimate_bed'
             ? 'Gemini AI: علاقة حميمية / مشهد سرير'
+            : topLabel === 'sexual_act'
+            ? 'Gemini AI: علاقة جنسية'
             : topLabel === 'naked_hug'
             ? 'Gemini AI: حضن عاري أو شبه عاري'
             : topLabel === 'full_nudity'

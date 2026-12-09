@@ -284,10 +284,10 @@ export const api = {
         }
       >;
     }>('/api/content-filter/list'),
-  saveContentFilterAiConfig: (geminiApiKey: string) =>
-    request<{ ok: boolean; status: { activeEngine: string; activeLabel: string; nudenetAvailable: boolean; geminiConfigured: boolean } }>(
+  saveContentFilterAiConfig: (payload: { geminiApiKey?: string; groqApiKey?: string }) =>
+    request<{ ok: boolean; status: any }>(
       '/api/content-filter/ai-config',
-      { method: 'POST', body: JSON.stringify({ geminiApiKey }) }
+      { method: 'POST', body: JSON.stringify(payload) }
     ),
   scanMediaContentFilter: (mediaId: string, sensitivity: 'low' | 'medium' | 'strict') =>
     request<{ ok: boolean; filter: { ranges: unknown[]; scan_ms: number }; ai: { activeLabel: string } }>(
@@ -327,7 +327,7 @@ export const api = {
     inputDir: string;
     outputDir: string;
     sensitivity: 'low' | 'medium' | 'strict';
-    engineMode?: 'dual' | 'gemini_only_2s' | 'local_only';
+    engineMode?: 'dual' | 'gemini_only_2s' | 'gemini_groq_verify' | 'local_only';
     selectedFiles?: string[];
   }) =>
     request<{ ok: boolean; job: any }>('/api/content-filter/job/start', {
@@ -340,6 +340,11 @@ export const api = {
     request<{ ok: boolean; model: string; message: string }>('/api/content-filter/test-gemini', {
       method: 'POST',
       body: JSON.stringify({ geminiApiKey: geminiApiKey || '' })
+    }),
+  testGroqKey: (groqApiKey?: string) =>
+    request<{ ok: boolean; model: string; message: string }>('/api/content-filter/test-groq', {
+      method: 'POST',
+      body: JSON.stringify({ groqApiKey: groqApiKey || '' })
     })
 };
 
