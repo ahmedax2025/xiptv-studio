@@ -105,7 +105,11 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
     if (!folderBrowser?.currentDir) return;
     setImportingFolder(true);
     try {
-      const res = await api.scanFolder(folderBrowser.currentDir, 'movie');
+      const res = await api.scanFolder({
+        folderPath: folderBrowser.currentDir,
+        type: 'movie',
+        category: 'فلترة عائلية'
+      });
       onToast(`تم استيراد ${res.importedCount} فيلم من ${folderBrowser.currentDir} — جاهزة للفحص الفوري!`);
       setShowFolderPicker(false);
       await loadData();
