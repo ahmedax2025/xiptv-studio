@@ -416,7 +416,7 @@ async function extractWindowFramesJpeg(
   outDir: string
 ): Promise<{ sec: number; filePath: string }[]> {
   fs.mkdirSync(outDir, { recursive: true });
-  // 2 FPS (0.5-second precision!) ONLY inside suspect windows -> razor-sharp shot boundaries at blazing speed!
+  // Step 2s by 2s (fps=1/2) inside suspect windows -> 4x faster AI & clean 2-second shot cuts!
   await new Promise<void>((resolve) => {
     const proc = spawn(
       FFMPEG_BIN,
@@ -428,11 +428,11 @@ async function extractWindowFramesJpeg(
         '-ss',
         String(Math.max(0, startSec)),
         '-t',
-        String(Math.max(2, durationSec)),
+        String(Math.max(4, durationSec)),
         '-i',
         sourcePath,
         '-vf',
-        'fps=2,scale=320:-1',
+        'fps=1/2,scale=320:-1',
         '-q:v',
         '5',
         path.join(outDir, 'f_%04d.jpg')
@@ -448,7 +448,7 @@ async function extractWindowFramesJpeg(
     .filter((f) => f.endsWith('.jpg'))
     .sort();
   return files.map((f, idx) => ({
-    sec: Number((startSec + idx * 0.5).toFixed(1)),
+    sec: Math.round(startSec) + idx * 2,
     filePath: path.join(outDir, f)
   }));
 }
@@ -601,7 +601,7 @@ async function refineWindowFineBuiltin(
         '-an',
         '-sn',
         '-vf',
-        `fps=1,scale=${w}:${h},format=rgb24`,
+        `fps=1/2,scale=${w}:${h},format=rgb24`,
         '-f',
         'rawvideo',
         'pipe:1'
@@ -617,7 +617,7 @@ async function refineWindowFineBuiltin(
         leftover = leftover.subarray(frameBytes);
         const r = scoreFrameRgb(frame, w, h);
         if (r.score >= minScore) {
-          hits.push({ sec: Math.round(startSec) + idx, score: r.score, label: 'explicit_peak' });
+          hits.push({ sec: Math.round(startSec) + idx * 2, score: r.score, label: 'explicit_peak' });
         }
         idx++;
       }
@@ -813,12 +813,11 @@ export async function scanMediaFast(
 
   const flushFine = () => {
     if (fineCluster.length === 0) return;
-    // With real AI (NudeNet/Gemini), even a 1-second explicit shot is real; with builtin require >= 2s
     const minLen = aiStatus.activeEngine !== 'builtin_fine' ? 1 : 2;
     if (fineCluster.length >= minLen) {
-      // Razor-tight 0.4s margin around ONLY the exact explicit/kissing shot — preserves 100% of dialogue & plot!
-      const startSec = Math.max(0, Number((fineCluster[0].sec - 0.4).toFixed(1)));
-      const endSec = Number((fineCluster[fineCluster.length - 1].sec + 0.9).toFixed(1));
+      // Clean 2-second-step cut alignment (2s by 2s — no jarring 1s micro-cuts, keeps plot 100% smooth!)
+      const startSec = Math.max(0, Math.floor(fineCluster[0].sec / 2) * 2);
+      const endSec = Math.max(startSec + 2, Math.ceil((fineCluster[fineCluster.length - 1].sec + 2) / 2) * 2);
       const peakScore = Math.max(...fineCluster.map((c) => c.score));
       const topLabel = fineCluster.find((c) => c.score === peakScore)?.label || '';
       ranges.push({
@@ -829,10 +828,10 @@ export async function scanMediaFast(
         aiEngine: aiStatus.activeEngine,
         reason:
           aiStatus.activeEngine === 'nudenet'
-            ? `NudeNet AI (دقة 0.5ث): لقطة غير عائلية مؤكدة (${topLabel})`
+            ? `NudeNet AI (خطوة 2ث): لقطة غير عائلية مؤكدة (${topLabel})`
             : aiStatus.activeEngine === 'gemini'
-            ? `Gemini Vision AI (دقة 0.5ث): ${topLabel === 'kissing' ? 'لقطة قبلة' : 'لقطة إباحية مؤكدة'}`
-            : `لقطة محتملة (${Math.max(1, Math.round(endSec - startSec))}ث — فحص YCbCr+HSV)`,
+            ? `Gemini Vision AI (خطوة 2ث): ${topLabel === 'kissing' ? 'لقطة قبلة' : 'لقطة إباحية مؤكدة'}`
+            : `لقطة محتملة (${endSec - startSec}ث — فحص YCbCr+HSV)`,
         enabled: true
       });
     }
@@ -841,7 +840,7 @@ export async function scanMediaFast(
 
   for (const hItem of sortedHits) {
     const prev = fineCluster[fineCluster.length - 1];
-    if (!prev || hItem.sec - prev.sec <= 2) fineCluster.push(hItem);
+    if (!prev || hItem.sec - prev.sec <= 4) fineCluster.push(hItem);
     else {
       flushFine();
       fineCluster.push(hItem);
