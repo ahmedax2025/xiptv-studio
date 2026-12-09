@@ -34,6 +34,7 @@ interface JobFileResult {
   totalCutSec: number;
   elapsedSec: number;
   outputPath: string;
+  aiSummary?: string;
   ranges: Array<{ startSec: number; endSec: number; score: number; reason: string }>;
   error?: string;
 }
@@ -94,6 +95,8 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   // AI Setup drawer
   const [showAiSetup, setShowAiSetup] = useState(false);
   const [geminiKey, setGeminiKey] = useState('');
+  const [testingGemini, setTestingGemini] = useState(false);
+  const [geminiTestMsg, setGeminiTestMsg] = useState('');
 
   const pollStatus = useCallback(async () => {
     try {
@@ -265,9 +268,29 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
               >
                 حفظ وتفعيل
               </button>
+              <button
+                onClick={async () => {
+                  setTestingGemini(true);
+                  setGeminiTestMsg('');
+                  try {
+                    const r = await api.testGeminiKey(geminiKey);
+                    setGeminiTestMsg(r.message);
+                    onToast(r.message, r.ok ? 'ok' : 'err');
+                  } catch (e) {
+                    onToast((e as Error).message, 'err');
+                  } finally {
+                    setTestingGemini(false);
+                  }
+                }}
+                disabled={testingGemini}
+                className="rounded-xl bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-500/40 px-3 py-2 font-bold text-emerald-200 shrink-0"
+              >
+                {testingGemini ? 'جاري الاختبار...' : '🧪 اختبار المفتاح'}
+              </button>
             </div>
             <p className="text-slate-400">
               الحالة: {aiStatus?.geminiConfigured ? '✅ مفتاح Gemini مفعّل!' : 'غير مضاف (اختياري)'}
+              {geminiTestMsg ? ` — ${geminiTestMsg}` : ''}
             </p>
           </div>
         </div>
@@ -467,6 +490,12 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
                     </span>
                   )}
                 </div>
+
+                {f.aiSummary && (
+                  <div className="rounded-lg bg-slate-900/90 border border-indigo-500/30 px-2.5 py-1.5 text-[11px] font-bold text-indigo-200">
+                    {f.aiSummary}
+                  </div>
+                )}
 
                 {/* Detailed Exact Cut Timestamps & Reasons Breakdown */}
                 {f.ranges.length > 0 && (

@@ -334,7 +334,12 @@ export const api = {
       body: JSON.stringify(body)
     }),
   stopFolderFilterJob: () => request<{ ok: boolean; job: any }>('/api/content-filter/job/stop', { method: 'POST' }),
-  getFolderFilterJobStatus: () => request<{ ok: boolean; job: any; ai: any }>('/api/content-filter/job/status')
+  getFolderFilterJobStatus: () => request<{ ok: boolean; job: any; ai: any }>('/api/content-filter/job/status'),
+  testGeminiKey: (geminiApiKey?: string) =>
+    request<{ ok: boolean; model: string; message: string }>('/api/content-filter/test-gemini', {
+      method: 'POST',
+      body: JSON.stringify({ geminiApiKey: geminiApiKey || '' })
+    })
 };
 
 export function formatDuration(seconds: number): string {

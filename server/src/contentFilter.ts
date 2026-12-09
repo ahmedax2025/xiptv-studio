@@ -549,16 +549,107 @@ print("RESULT:" + json.dumps(out), flush=True)
   });
 }
 
+export interface GeminiScanStats {
+  framesChecked: number;
+  batchesOk: number;
+  batchesFailed: number;
+  hitsCount: number;
+  modelUsed: string;
+  lastError: string;
+}
+
 /**
- * Gemini 2.0 Flash Vision AI WITH safetySettings=BLOCK_NONE (essential so Gemini never blocks moderation frames!)
+ * Live Gemini API Key Test (verifies key works with gemini-2.0-flash / gemini-2.5-flash!)
+ */
+export async function testGeminiApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
+  const apiKey = (overrideKey || getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
+  if (!apiKey) return { ok: false, model: '', message: 'لم يتم إدخال مفتاح Gemini API بعد.' };
+
+  for (const model of ['gemini-2.0-flash', 'gemini-2.5-flash', 'gemini-1.5-flash']) {
+    try {
+      const resp = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: 'Reply with ONLY the word OK' }] }],
+            generationConfig: { temperature: 0, maxOutputTokens: 10 }
+          }),
+          signal: AbortSignal.timeout(12000)
+        }
+      );
+      if (resp.ok) {
+        return { ok: true, model, message: `✅ مفتاح Gemini شغّال 100% على موديل ${model}!` };
+      }
+      const errBody = await resp.text().catch(() => '');
+      if (resp.status === 400 || resp.status === 401 || resp.status === 403) {
+        return { ok: false, model, message: `❌ المفتاح غير صالح أو مرفوض (${resp.status}): ${errBody.slice(0, 140)}` };
+      }
+    } catch (e) {
+      return { ok: false, model, message: `❌ تعذر الاتصال بـ Google AI: ${(e as Error).message}` };
+    }
+  }
+  return { ok: false, model: '', message: '❌ فشل الاتصال بجميع موديلات Gemini (ربما حد الاستخدام 429 ممتلئ).' };
+}
+
+/**
+ * 3rd Ultra-Fast Engine (0.05s!): Scans adjacent .srt subtitle file for explicit/intimate/kissing audio cues!
+ */
+function scanSubtitleCuesForVideo(videoPath: string): { sec: number; score: number; label: string }[] {
+  const parsed = path.parse(videoPath);
+  const candidates = [
+    path.join(parsed.dir, `${parsed.name}.srt`),
+    path.join(parsed.dir, `${parsed.name}.en.srt`),
+    path.join(parsed.dir, `${parsed.name}.ar.srt`)
+  ];
+  const srtPath = candidates.find((p) => fs.existsSync(p));
+  if (!srtPath) return [];
+
+  const hits: { sec: number; score: number; label: string }[] = [];
+  try {
+    const raw = fs.readFileSync(srtPath, 'utf8');
+    const blocks = raw.split(/\r?\n\r?\n/);
+    const cueRegex = /\b(moaning|groaning|panting|kissing|kisses passionately|making love|having sex|orgasm|grunting sexually)\b|تأوه|يقبلها|تقبله|قبلات/i;
+    for (const blk of blocks) {
+      if (!cueRegex.test(blk)) continue;
+      const tm = blk.match(/(\d{2}):(\d{2}):(\d{2})[,.]\d{3}\s*-->\s*(\d{2}):(\d{2}):(\d{2})[,.]\d{3}/);
+      if (!tm) continue;
+      const startSec = parseInt(tm[1], 10) * 3600 + parseInt(tm[2], 10) * 60 + parseInt(tm[3], 10);
+      const endSec = parseInt(tm[4], 10) * 3600 + parseInt(tm[5], 10) * 60 + parseInt(tm[6], 10);
+      for (let s = startSec; s <= Math.max(startSec, endSec); s += 2) {
+        hits.push({ sec: s, score: 88, label: 'subtitle_cue' });
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return hits;
+}
+
+/**
+ * Gemini 2.0 / 2.5 Flash Vision AI WITH safetySettings=BLOCK_NONE + Live Telemetry!
  * Detects explicit nudity, sexual acts, AND passionate kissing shots down to 2-second precision!
  */
 async function classifyFramesWithGemini(
   apiKey: string,
-  frames: { sec: number; filePath: string }[]
-): Promise<{ sec: number; score: number; label: string }[]> {
-  if (frames.length === 0) return [];
+  frames: { sec: number; filePath: string }[],
+  onBatchProgress?: (done: number, total: number, stats: GeminiScanStats) => void
+): Promise<{ hits: { sec: number; score: number; label: string }[]; stats: GeminiScanStats }> {
+  const stats: GeminiScanStats = {
+    framesChecked: 0,
+    batchesOk: 0,
+    batchesFailed: 0,
+    hitsCount: 0,
+    modelUsed: 'gemini-2.0-flash',
+    lastError: ''
+  };
+  if (frames.length === 0) return { hits: [], stats };
+
   const results: { sec: number; score: number; label: string }[] = [];
+  const models = ['gemini-2.0-flash', 'gemini-2.5-flash'];
+  let activeModelIdx = 0;
+
   for (let i = 0; i < frames.length; i += 16) {
     if (jobCancelRequested) break;
     const batch = frames.slice(i, i + 16);
@@ -577,40 +668,62 @@ async function classifyFramesWithGemini(
         // skip
       }
     }
-    try {
-      const resp = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${encodeURIComponent(
-          apiKey
-        )}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            contents: [{ parts }],
-            safetySettings: [
-              { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
-              { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
-              { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
-              { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
-            ],
-            generationConfig: { temperature: 0, responseMimeType: 'application/json' }
-          }),
-          signal: AbortSignal.timeout(25000)
+
+    let ok = false;
+    for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+      const model = models[activeModelIdx % models.length];
+      stats.modelUsed = model;
+      try {
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(
+            apiKey
+          )}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              contents: [{ parts }],
+              safetySettings: [
+                { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+                { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+                { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+                { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
+              ],
+              generationConfig: { temperature: 0, responseMimeType: 'application/json' }
+            }),
+            signal: AbortSignal.timeout(25000)
+          }
+        );
+        if (resp.ok) {
+          const json = (await resp.json()) as {
+            candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+          };
+          const txt = json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
+          const parsed = JSON.parse(txt) as { sec: number; score: number; label: string }[];
+          if (Array.isArray(parsed)) {
+            results.push(...parsed);
+            stats.hitsCount += parsed.length;
+          }
+          stats.batchesOk++;
+          stats.framesChecked += batch.length;
+          ok = true;
+        } else {
+          const errTxt = await resp.text().catch(() => '');
+          stats.lastError = `HTTP ${resp.status}: ${errTxt.slice(0, 120)}`;
+          if (resp.status === 404 || resp.status === 429) {
+            activeModelIdx++;
+          } else {
+            break;
+          }
         }
-      );
-      if (resp.ok) {
-        const json = (await resp.json()) as {
-          candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-        };
-        const txt = json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
-        const parsed = JSON.parse(txt) as { sec: number; score: number; label: string }[];
-        if (Array.isArray(parsed)) results.push(...parsed);
+      } catch (e) {
+        stats.lastError = (e as Error).message;
       }
-    } catch {
-      // ignore transient network error
     }
+    if (!ok) stats.batchesFailed++;
+    if (onBatchProgress) onBatchProgress(Math.min(frames.length, i + batch.length), frames.length, stats);
   }
-  return results;
+  return { hits: results, stats };
 }
 
 /**
@@ -890,11 +1003,11 @@ export async function scanMediaFast(
       const workDir = path.join(TEMP_DIR, `ai_${media.id.slice(0, 8)}_${wi}_${Date.now()}`);
       try {
         const frames = await extractWindowFramesJpeg(media.source_path, win.startSec, dur, workDir);
-        const [nudeHits, gemHits] = await Promise.all([
+        const [nudeHits, gemRes] = await Promise.all([
           classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity),
           classifyFramesWithGemini(geminiKey, frames)
         ]);
-        exactHits.push(...nudeHits, ...gemHits);
+        exactHits.push(...nudeHits, ...gemRes.hits);
       } finally {
         fs.rmSync(workDir, { recursive: true, force: true });
       }
@@ -911,8 +1024,8 @@ export async function scanMediaFast(
       const workDir = path.join(TEMP_DIR, `ai_${media.id.slice(0, 8)}_${wi}_${Date.now()}`);
       try {
         const frames = await extractWindowFramesJpeg(media.source_path, win.startSec, dur, workDir);
-        const hits = await classifyFramesWithGemini(geminiKey, frames);
-        exactHits.push(...hits);
+        const gemRes = await classifyFramesWithGemini(geminiKey, frames);
+        exactHits.push(...gemRes.hits);
       } finally {
         fs.rmSync(workDir, { recursive: true, force: true });
       }
@@ -1055,6 +1168,7 @@ export interface FolderFilterFileResult {
   elapsedSec: number;
   outputPath: string;
   ranges: CutRange[];
+  aiSummary?: string;
   error?: string;
 }
 
@@ -1198,6 +1312,8 @@ async function scanAndExportSingleFile(
       if (jobCancelRequested) return;
 
       // 2A) Direct Local NudeNet v3 ONNX on 100% of frames
+      let nudeFrames = 0;
+      let nudeCount = 0;
       if (aiStatus.nudenetAvailable && aiStatus.pythonCmd) {
         file.status = 'ai_checking';
         file.percent = 36;
@@ -1216,25 +1332,45 @@ async function scanAndExportSingleFile(
             updateOverall();
           }
         );
+        nudeFrames = allFrames.length;
+        nudeCount = nudeHits.length;
         exactHits.push(...nudeHits);
       }
       if (jobCancelRequested) return;
 
-      // 2B) Gemini 2.0 Flash Vision (BLOCK_NONE) for kissing + explicit verification
+      // 2B) 3rd Ultra-Fast Engine (0.05s): Subtitle / Audio Cue Scanner (.srt)
+      const subHits = scanSubtitleCuesForVideo(file.filePath);
+      if (subHits.length > 0) exactHits.push(...subHits);
+
+      // 2C) Gemini 2.0/2.5 Flash Vision (BLOCK_NONE) for kissing + explicit verification with LIVE telemetry!
+      let gemSummary = '';
       if (geminiKey && allFrames.length > 0) {
-        // Sample every 2nd frame (every 4s, max 320 frames) for ultra-fast kissing + explicit detection
         const step = Math.max(2, Math.ceil(allFrames.length / 320));
         const geminiSample = allFrames.filter((_f, idx) => idx % step === 0);
         file.status = 'ai_checking';
-        file.stageText = `Gemini Vision AI: فحص القبلات والمشاهد (${geminiSample.length} فريم)...`;
+        file.stageText = `Gemini Vision AI: جاري فحص القبلات والمشاهد (0 / ${geminiSample.length} فريم)...`;
         activeJob.currentStage = `${file.fileName} — Gemini Vision AI (${geminiSample.length} فريم)...`;
         updateOverall();
 
-        const gemHits = await classifyFramesWithGemini(geminiKey, geminiSample);
-        exactHits.push(...gemHits);
+        const gemRes = await classifyFramesWithGemini(geminiKey, geminiSample, (done, tot, st) => {
+          file.percent = Math.min(85, 68 + Math.round((done / Math.max(1, tot)) * 17));
+          file.stageText = `Gemini (${st.modelUsed}): فحص ${done}/${tot} فريم (ناجح ${st.batchesOk}${st.batchesFailed ? ` • فشل ${st.batchesFailed}` : ''})`;
+          updateOverall();
+        });
+        exactHits.push(...gemRes.hits);
+        gemSummary =
+          gemRes.stats.framesChecked > 0
+            ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم (${gemRes.stats.hitsCount} رصد)`
+            : `⚠️ Gemini لم يرد (${gemRes.stats.lastError || 'تحقق من المفتاح'})`;
         file.percent = 85;
         updateOverall();
       }
+
+      const partsSummary: string[] = [];
+      if (nudeFrames > 0) partsSummary.push(`🤖 NudeNet: فحص ${nudeFrames} فريم (${nudeCount} رصد)`);
+      if (gemSummary) partsSummary.push(gemSummary);
+      if (subHits.length > 0) partsSummary.push(`📝 Subtitle Cues: ${subHits.length}`);
+      file.aiSummary = partsSummary.join('  |  ');
     } else {
       // Built-in fallback if neither NudeNet nor Gemini is configured
       const hits = await refineWindowFineBuiltin(

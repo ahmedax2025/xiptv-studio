@@ -25,6 +25,7 @@ import {
   setGeminiFilterApiKey,
   startFolderFilterJob,
   stopFolderFilterJob,
+  testGeminiApiKeyLive,
   type CutRange
 } from './contentFilter.js';
 import { autoMountAllOnBoot } from './remoteStorage.js';
@@ -1643,6 +1644,12 @@ app.post('/api/content-filter/ai-config', requireRole('admin'), (req, res) => {
   }
   resetAiEngineCache();
   res.json({ ok: true, status: detectAiEngineStatus() });
+});
+
+app.post('/api/content-filter/test-gemini', requireRole('admin', 'operator'), async (req, res) => {
+  const key = typeof req.body?.geminiApiKey === 'string' && req.body.geminiApiKey.trim() ? req.body.geminiApiKey.trim() : undefined;
+  const result = await testGeminiApiKeyLive(key);
+  res.json(result);
 });
 
 app.get('/api/content-filter/list', requireRole('admin', 'operator'), (_req, res) => {
