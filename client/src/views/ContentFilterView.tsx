@@ -80,6 +80,7 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
   const [folderVideos, setFolderVideos] = useState<FolderVideo[]>([]);
   const [selectedPaths, setSelectedPaths] = useState<Record<string, boolean>>({});
   const [sensitivity, setSensitivity] = useState<'low' | 'medium' | 'strict'>('medium');
+  const [engineMode, setEngineMode] = useState<'dual' | 'gemini_only_2s' | 'local_only'>('gemini_only_2s');
   const [job, setJob] = useState<FilterJobState | null>(null);
 
   // Visual Desktop / Drives Folder Picker Modal
@@ -179,6 +180,7 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
         inputDir: inputDir.trim(),
         outputDir: outputDir.trim(),
         sensitivity,
+        engineMode,
         selectedFiles: chosenFiles.length > 0 ? chosenFiles : undefined
       });
       setJob(res.job);
@@ -360,6 +362,16 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
         {/* Action Row: Sensitivity + Start / Stop */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-800/80">
           <div className="flex flex-wrap items-center gap-2">
+            <select
+              value={engineMode}
+              onChange={(e) => setEngineMode(e.target.value as 'dual' | 'gemini_only_2s' | 'local_only')}
+              disabled={job?.running}
+              className="rounded-xl bg-indigo-950/80 border border-indigo-500/50 px-3 py-2.5 text-xs font-extrabold text-indigo-200"
+            >
+              <option value="gemini_only_2s">✨ Gemini فقط (كل ثانيتين — أدق حاجة)</option>
+              <option value="dual">🔥 دمج AI (NudeNet + Gemini معاً)</option>
+              <option value="local_only">🤖 محلي فقط بدون API (NudeNet + OpenCLIP)</option>
+            </select>
             <select
               value={sensitivity}
               onChange={(e) => setSensitivity(e.target.value as 'low' | 'medium' | 'strict')}

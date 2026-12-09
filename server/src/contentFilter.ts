@@ -1472,10 +1472,13 @@ async function probeDurationQuick(filePath: string): Promise<number> {
   });
 }
 
+export type FilterEngineMode = 'dual' | 'gemini_only_2s' | 'local_only';
+
 async function scanAndExportSingleFile(
   file: FolderFilterFileResult,
   outputDir: string,
   sensitivity: 'low' | 'medium' | 'strict',
+  engineMode: FilterEngineMode,
   updateOverall: () => void
 ): Promise<void> {
   const startedAt = Date.now();
@@ -1503,10 +1506,14 @@ async function scanAndExportSingleFile(
       });
       if (jobCancelRequested) return;
 
-      // 2A) Direct Local NudeNet v3 ONNX on 100% of frames
+      const useNudeNet = engineMode !== 'gemini_only_2s' && aiStatus.nudenetAvailable && Boolean(aiStatus.pythonCmd);
+      const useClip = engineMode !== 'gemini_only_2s' && aiStatus.clipAvailable && Boolean(aiStatus.pythonCmd);
+      const useGemini = engineMode !== 'local_only' && Boolean(geminiKey);
+
+      // 2A) Direct Local NudeNet v3 ONNX (skipped when Gemini-Only mode is selected)
       let nudeFrames = 0;
       let nudeCount = 0;
-      if (aiStatus.nudenetAvailable && aiStatus.pythonCmd) {
+      if (useNudeNet && aiStatus.pythonCmd) {
         file.status = 'ai_checking';
         file.percent = 36;
         file.stageText = `المرحلة 2: فحص مباشر بـ NudeNet AI لـ ${allFrames.length} فريم (كل ثانيتين)...`;
@@ -1518,7 +1525,7 @@ async function scanAndExportSingleFile(
           allFrames,
           sensitivity,
           (done, tot) => {
-            const maxPct = geminiKey ? 68 : 85;
+            const maxPct = useGemini ? 68 : 85;
             file.percent = Math.min(maxPct, 36 + Math.round((done / Math.max(1, tot)) * (maxPct - 36)));
             file.stageText = `NudeNet AI: تم فحص ${done} / ${tot} فريم...`;
             updateOverall();
@@ -1530,10 +1537,10 @@ async function scanAndExportSingleFile(
       }
       if (jobCancelRequested) return;
 
-      // 2B) 100% LOCAL OpenCLIP Vision AI (catches kissing + intimate bed + semi-nudity with ZERO 429 limits!)
+      // 2B) 100% LOCAL OpenCLIP Vision AI (skipped when Gemini-Only mode is selected)
       let clipFrames = 0;
       let clipCount = 0;
-      if (aiStatus.clipAvailable && aiStatus.pythonCmd && allFrames.length > 0) {
+      if (useClip && aiStatus.pythonCmd && allFrames.length > 0) {
         file.status = 'ai_checking';
         file.stageText = `OpenCLIP Local AI: فحص البوس ومشاهد السرير (${allFrames.length} فريم محلياً)...`;
         activeJob.currentStage = `${file.fileName} — OpenCLIP Local AI (${allFrames.length} فريم)...`;
@@ -1545,7 +1552,7 @@ async function scanAndExportSingleFile(
           sensitivity,
           (done, tot) => {
             const startP = nudeFrames > 0 ? 60 : 36;
-            const endP = geminiKey ? 78 : 85;
+            const endP = useGemini ? 78 : 85;
             file.percent = Math.min(endP, startP + Math.round((done / Math.max(1, tot)) * (endP - startP)));
             file.stageText = `OpenCLIP Local AI: تم فحص ${done} / ${tot} فريم (بوس + سرير + عري)...`;
             updateOverall();
@@ -1561,25 +1568,28 @@ async function scanAndExportSingleFile(
       const subHits = scanSubtitleCuesForVideo(file.filePath);
       if (subHits.length > 0) exactHits.push(...subHits);
 
-      // 2D) Optional Gemini 2.0/2.5 Flash Vision (only if key configured)
+      // 2D) Gemini Vision AI: in gemini_only_2s mode inspects EVERY SINGLE 2-second frame (100% coverage!)
       let gemSummary = '';
-      if (geminiKey && allFrames.length > 0) {
-        const step = Math.max(2, Math.ceil(allFrames.length / 760));
-        const geminiSample = allFrames.filter((_f, idx) => idx % step === 0);
+      if (useGemini && allFrames.length > 0) {
+        const geminiSample =
+          engineMode === 'gemini_only_2s'
+            ? allFrames // EVERY 2 seconds (100% of extracted frames!)
+            : allFrames.filter((_f, idx) => idx % Math.max(2, Math.ceil(allFrames.length / 760)) === 0);
+        const startPct = engineMode === 'gemini_only_2s' ? 36 : 78;
         file.status = 'ai_checking';
-        file.stageText = `Gemini Vision AI: جاري فحص القبلات والمشاهد الحميمة (0 / ${geminiSample.length} فريم)...`;
+        file.stageText = `Gemini Vision AI: جاري فحص كل ثانيتين (0 / ${geminiSample.length} فريم)...`;
         activeJob.currentStage = `${file.fileName} — Gemini Vision AI (${geminiSample.length} فريم)...`;
         updateOverall();
 
         const gemRes = await classifyFramesWithGemini(geminiKey, geminiSample, (done, tot, st) => {
-          file.percent = Math.min(85, 78 + Math.round((done / Math.max(1, tot)) * 7));
+          file.percent = Math.min(85, startPct + Math.round((done / Math.max(1, tot)) * (85 - startPct)));
           file.stageText = `Gemini (${st.modelUsed}): فحص ${done}/${tot} فريم (ناجح ${st.batchesOk}${st.batchesFailed ? ` • فشل ${st.batchesFailed}` : ''})`;
           updateOverall();
         });
         exactHits.push(...gemRes.hits);
         gemSummary =
           gemRes.stats.framesChecked > 0
-            ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم (${gemRes.stats.hitsCount} رصد)`
+            ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم كل ${engineMode === 'gemini_only_2s' ? 'ثانيتين' : '4ث'} (${gemRes.stats.hitsCount} رصد)`
             : `⚠️ Gemini: ${gemRes.stats.lastError || '429/غير متاح'}`;
         file.percent = 85;
         updateOverall();
@@ -1752,7 +1762,8 @@ export function startFolderFilterJob(
   inputDir: string,
   outputDir: string,
   sensitivity: 'low' | 'medium' | 'strict' = 'medium',
-  selectedFilePaths?: string[]
+  selectedFilePaths?: string[],
+  engineMode: FilterEngineMode = 'dual'
 ): FolderFilterJobState {
   if (activeJob.running) {
     throw new Error('يوجد عملية فلترة شغالة حالياً — اضغط إيقاف أولاً');
@@ -1812,7 +1823,7 @@ export function startFolderFilterJob(
       if (jobCancelRequested) break;
       activeJob.currentFileName = file.fileName;
       try {
-        await scanAndExportSingleFile(file, finalOutDir, sensitivity, updateOverall);
+        await scanAndExportSingleFile(file, finalOutDir, sensitivity, engineMode, updateOverall);
       } catch (err) {
         if (!jobCancelRequested) {
           file.status = 'error';
