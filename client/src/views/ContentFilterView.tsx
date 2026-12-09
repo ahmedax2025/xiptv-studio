@@ -243,12 +243,12 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
       {showAiSetup && (
         <div className="studio-glass rounded-2xl p-5 border border-indigo-500/40 grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
           <div className="rounded-xl bg-slate-950/70 p-4 border border-emerald-500/30 space-y-2">
-            <p className="font-black text-emerald-300 text-sm">⚡ NudeNet v3 ONNX AI (محلي — 99%)</p>
-            <div className="rounded-lg bg-black/80 border border-slate-800 p-2 font-mono text-[11px] text-emerald-300" dir="ltr">
-              pip install nudenet
+            <p className="font-black text-emerald-300 text-sm">🔥 المحركات المحلية (100% بدون ليمت ولا API): NudeNet + OpenCLIP</p>
+            <div className="rounded-lg bg-black/80 border border-slate-800 p-2 font-mono text-[11px] text-emerald-300 select-all" dir="ltr">
+              pip install nudenet open-clip-torch
             </div>
             <p className="text-slate-400">
-              الحالة: {aiStatus?.nudenetAvailable ? '✅ مثبّت وشغّال تلقائياً!' : '⚠️ غير مثبّت بعد'}
+              NudeNet (العري الصريح): {aiStatus?.nudenetAvailable ? '✅ مثبّت وشغّال!' : '⚠️ غير مثبّت'} • OpenCLIP (البوس + مشاهد السرير): {(aiStatus as any)?.clipAvailable ? '✅ مثبّت وشغّال!' : '⚠️ نفّذ pip install open-clip-torch'}
             </p>
           </div>
           <div className="rounded-xl bg-slate-950/70 p-4 border border-indigo-500/30 space-y-2">

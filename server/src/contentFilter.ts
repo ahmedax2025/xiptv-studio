@@ -35,36 +35,55 @@ export interface MediaFilterRecord {
 
 let cachedPythonCmd: string | null = null;
 let cachedNudeNetAvailable: boolean | null = null;
+let cachedClipAvailable: boolean | null = null;
 
 export function detectAiEngineStatus(): {
   nudenetAvailable: boolean;
+  clipAvailable: boolean;
   pythonCmd: string | null;
   geminiConfigured: boolean;
   activeEngine: 'nudenet' | 'gemini' | 'builtin_fine';
   activeLabel: string;
 } {
-  if (cachedNudeNetAvailable === null) {
+  if (cachedNudeNetAvailable === null || cachedClipAvailable === null) {
     const candidates = process.platform === 'win32' ? ['python', 'py', 'python3'] : ['python3', 'python'];
     for (const cmd of candidates) {
-      const check = spawnSync(cmd, ['-c', 'import nudenet; print("OK")'], {
-        encoding: 'utf8',
-        timeout: 4000
-      });
-      if (check.status === 0 && (check.stdout || '').includes('OK')) {
+      const check = spawnSync(
+        cmd,
+        [
+          '-c',
+          'import importlib.util as u; print("NN=" + ("1" if u.find_spec("nudenet") else "0") + ";CLIP=" + ("1" if u.find_spec("open_clip") else "0"))'
+        ],
+        { encoding: 'utf8', timeout: 5000 }
+      );
+      if (check.status === 0 && (check.stdout || '').includes('NN=')) {
         cachedPythonCmd = cmd;
-        cachedNudeNetAvailable = true;
+        cachedNudeNetAvailable = (check.stdout || '').includes('NN=1');
+        cachedClipAvailable = (check.stdout || '').includes('CLIP=1');
         break;
       }
     }
     if (cachedNudeNetAvailable === null) cachedNudeNetAvailable = false;
+    if (cachedClipAvailable === null) cachedClipAvailable = false;
   }
 
   const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
   const geminiConfigured = geminiKey.length > 10;
 
+  if (cachedNudeNetAvailable && cachedClipAvailable) {
+    return {
+      nudenetAvailable: true,
+      clipAvailable: true,
+      pythonCmd: cachedPythonCmd,
+      geminiConfigured,
+      activeEngine: 'nudenet',
+      activeLabel: '🔥 Local Dual-AI: NudeNet v3 + OpenCLIP (بوس + سرير + عري محلي 100% بدون ليمت!)'
+    };
+  }
   if (cachedNudeNetAvailable && geminiConfigured) {
     return {
       nudenetAvailable: true,
+      clipAvailable: false,
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
       activeEngine: 'gemini',
@@ -74,6 +93,7 @@ export function detectAiEngineStatus(): {
   if (cachedNudeNetAvailable) {
     return {
       nudenetAvailable: true,
+      clipAvailable: false,
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
       activeEngine: 'nudenet',
@@ -83,6 +103,7 @@ export function detectAiEngineStatus(): {
   if (geminiConfigured) {
     return {
       nudenetAvailable: false,
+      clipAvailable: Boolean(cachedClipAvailable),
       pythonCmd: cachedPythonCmd,
       geminiConfigured: true,
       activeEngine: 'gemini',
@@ -91,6 +112,7 @@ export function detectAiEngineStatus(): {
   }
   return {
     nudenetAvailable: false,
+    clipAvailable: Boolean(cachedClipAvailable),
     pythonCmd: cachedPythonCmd,
     geminiConfigured: false,
     activeEngine: 'builtin_fine',
@@ -100,6 +122,7 @@ export function detectAiEngineStatus(): {
 
 export function resetAiEngineCache(): void {
   cachedNudeNetAvailable = null;
+  cachedClipAvailable = null;
   cachedPythonCmd = null;
 }
 
@@ -520,6 +543,111 @@ print("RESULT:" + json.dumps(out), flush=True)
 `;
   return new Promise((resolve) => {
     const proc = trackProc(spawn(pythonCmd, ['-c', script, String(minConf), includeCovered], { stdio: ['pipe', 'pipe', 'ignore'] }));
+    let buf = '';
+    let resultJson = '[]';
+    proc.stdout?.on('data', (c: Buffer) => {
+      buf += c.toString();
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('PROG:') && onProgress) {
+          const [d, t] = line.slice(5).split('/').map((n) => parseInt(n, 10));
+          if (!Number.isNaN(d) && !Number.isNaN(t)) onProgress(d, t);
+        } else if (line.startsWith('RESULT:')) {
+          resultJson = line.slice(7);
+        }
+      }
+    });
+    proc.on('close', () => {
+      try {
+        const parsed = JSON.parse(resultJson) as { sec: number; score: number; label: string }[];
+        resolve(Array.isArray(parsed) ? parsed : []);
+      } catch {
+        resolve([]);
+      }
+    });
+    proc.on('error', () => resolve([]));
+    proc.stdin?.write(JSON.stringify(frames));
+    proc.stdin?.end();
+  });
+}
+
+/**
+ * 100% LOCAL OpenCLIP Vision AI (ViT-B-32) — ZERO API KEY, ZERO 429 RATE LIMIT!
+ * Catches kissing (lip/neck), intimate bedroom/bed scenes, semi-nudity, and sexual acts in batches of 32 frames!
+ */
+async function classifyFramesWithOpenClip(
+  pythonCmd: string,
+  frames: { sec: number; filePath: string }[],
+  sensitivity: 'low' | 'medium' | 'strict',
+  onProgress?: (done: number, total: number) => void
+): Promise<{ sec: number; score: number; label: string }[]> {
+  if (frames.length === 0) return [];
+  const minProb = sensitivity === 'strict' ? 0.52 : sensitivity === 'low' ? 0.72 : 0.60;
+  const script = `
+import json, sys, torch, open_clip
+from PIL import Image
+
+device = "cuda" if torch.cuda.is_available() else "cpu"
+model, _, preprocess = open_clip.create_model_and_transforms("ViT-B-32", pretrained="laion2b_s34b_b79k", device=device)
+model.eval()
+tokenizer = open_clip.get_tokenizer("ViT-B-32")
+
+POS_PROMPTS = [
+  ("kissing", "a close-up movie scene of two people kissing on the lips"),
+  ("kissing", "a romantic couple kissing passionately on the mouth or neck"),
+  ("intimate_bed", "an intimate couple shirtless or bare shoulders lying together in bed"),
+  ("intimate_bed", "a sensual bedroom sex scene in a movie"),
+  ("explicit", "nudity, topless body, or explicit sexual act in a movie")
+]
+NEG_PROMPTS = [
+  "a normal clothed movie scene of people talking or standing",
+  "an action, fighting, or outdoor street scene in a movie",
+  "a single person face talking in normal lighting",
+  "a dark empty room, landscape, or subtitles text screen"
+]
+
+all_texts = [p[1] for p in POS_PROMPTS] + NEG_PROMPTS
+with torch.no_grad():
+  text_feat = model.encode_text(tokenizer(all_texts).to(device))
+  text_feat = text_feat / text_feat.norm(dim=-1, keepdim=True)
+
+items = json.loads(sys.stdin.read())
+min_prob = float(sys.argv[1])
+total = len(items)
+out = []
+B = 32
+pos_n = len(POS_PROMPTS)
+
+for i in range(0, total, B):
+  batch = items[i:i+B]
+  imgs = []
+  valid = []
+  for it in batch:
+    try:
+      imgs.append(preprocess(Image.open(it["filePath"]).convert("RGB")))
+      valid.append(it)
+    except Exception:
+      pass
+  if imgs:
+    with torch.no_grad():
+      inp = torch.stack(imgs).to(device)
+      img_feat = model.encode_image(inp)
+      img_feat = img_feat / img_feat.norm(dim=-1, keepdim=True)
+      logits = (100.0 * img_feat @ text_feat.T).softmax(dim=-1)
+      for j, it in enumerate(valid):
+        probs = logits[j].tolist()
+        pos_sum = sum(probs[:pos_n])
+        best_p = max(probs[:pos_n])
+        best_idx = probs[:pos_n].index(best_p)
+        if pos_sum >= min_prob:
+          out.append({"sec": it["sec"], "score": int(min(99, pos_sum * 100)), "label": POS_PROMPTS[best_idx][0]})
+  print("PROG:" + str(min(total, i + B)) + "/" + str(total), flush=True)
+print("RESULT:" + json.dumps(out), flush=True)
+`;
+
+  return new Promise((resolve) => {
+    const proc = trackProc(spawn(pythonCmd, ['-c', script, String(minProb)], { stdio: ['pipe', 'pipe', 'ignore'] }));
     let buf = '';
     let resultJson = '[]';
     proc.stdout?.on('data', (c: Buffer) => {
@@ -1305,7 +1433,7 @@ async function scanAndExportSingleFile(
   const fullWorkDir = path.join(TEMP_DIR, `full_ai_${Date.now()}_${Math.floor(Math.random() * 9999)}`);
 
   try {
-    if (aiStatus.nudenetAvailable || geminiKey) {
+    if (aiStatus.nudenetAvailable || aiStatus.clipAvailable || geminiKey) {
       // DIRECT FULL-MOVIE AI SCAN (ZERO missed dark/night scenes — checks EVERY 2 seconds of the entire movie!)
       const allFrames = await extractFullMovieFramesEvery2Sec(file.filePath, fullWorkDir, totalDur, (pct) => {
         file.percent = Math.min(35, 5 + Math.round(pct * 0.3));
@@ -1340,11 +1468,38 @@ async function scanAndExportSingleFile(
       }
       if (jobCancelRequested) return;
 
-      // 2B) 3rd Ultra-Fast Engine (0.05s): Subtitle / Audio Cue Scanner (.srt)
+      // 2B) 100% LOCAL OpenCLIP Vision AI (catches kissing + intimate bed + semi-nudity with ZERO 429 limits!)
+      let clipFrames = 0;
+      let clipCount = 0;
+      if (aiStatus.clipAvailable && aiStatus.pythonCmd && allFrames.length > 0) {
+        file.status = 'ai_checking';
+        file.stageText = `OpenCLIP Local AI: فحص البوس ومشاهد السرير (${allFrames.length} فريم محلياً)...`;
+        activeJob.currentStage = `${file.fileName} — OpenCLIP Local AI (${allFrames.length} فريم)...`;
+        updateOverall();
+
+        const clipHits = await classifyFramesWithOpenClip(
+          aiStatus.pythonCmd,
+          allFrames,
+          sensitivity,
+          (done, tot) => {
+            const startP = nudeFrames > 0 ? 60 : 36;
+            const endP = geminiKey ? 78 : 85;
+            file.percent = Math.min(endP, startP + Math.round((done / Math.max(1, tot)) * (endP - startP)));
+            file.stageText = `OpenCLIP Local AI: تم فحص ${done} / ${tot} فريم (بوس + سرير + عري)...`;
+            updateOverall();
+          }
+        );
+        clipFrames = allFrames.length;
+        clipCount = clipHits.length;
+        exactHits.push(...clipHits);
+      }
+      if (jobCancelRequested) return;
+
+      // 2C) 3rd Ultra-Fast Engine (0.05s): Subtitle / Audio Cue Scanner (.srt)
       const subHits = scanSubtitleCuesForVideo(file.filePath);
       if (subHits.length > 0) exactHits.push(...subHits);
 
-      // 2C) Gemini 2.0/2.5 Flash Vision (BLOCK_NONE) for intimate bed, neck/lip kissing + explicit scenes (every 4s!)
+      // 2D) Optional Gemini 2.0/2.5 Flash Vision (only if key configured)
       let gemSummary = '';
       if (geminiKey && allFrames.length > 0) {
         const step = Math.max(2, Math.ceil(allFrames.length / 760));
@@ -1355,7 +1510,7 @@ async function scanAndExportSingleFile(
         updateOverall();
 
         const gemRes = await classifyFramesWithGemini(geminiKey, geminiSample, (done, tot, st) => {
-          file.percent = Math.min(85, 68 + Math.round((done / Math.max(1, tot)) * 17));
+          file.percent = Math.min(85, 78 + Math.round((done / Math.max(1, tot)) * 7));
           file.stageText = `Gemini (${st.modelUsed}): فحص ${done}/${tot} فريم (ناجح ${st.batchesOk}${st.batchesFailed ? ` • فشل ${st.batchesFailed}` : ''})`;
           updateOverall();
         });
@@ -1363,15 +1518,16 @@ async function scanAndExportSingleFile(
         gemSummary =
           gemRes.stats.framesChecked > 0
             ? `✨ Gemini (${gemRes.stats.modelUsed}): فحص ${gemRes.stats.framesChecked} فريم (${gemRes.stats.hitsCount} رصد)`
-            : `⚠️ Gemini لم يرد (${gemRes.stats.lastError || 'تحقق من المفتاح'})`;
+            : `⚠️ Gemini: ${gemRes.stats.lastError || '429/غير متاح'}`;
         file.percent = 85;
         updateOverall();
       }
 
       const partsSummary: string[] = [];
-      if (nudeFrames > 0) partsSummary.push(`🤖 NudeNet: فحص ${nudeFrames} فريم (${nudeCount} رصد)`);
+      if (nudeFrames > 0) partsSummary.push(`🤖 NudeNet: ${nudeFrames} فريم (${nudeCount} رصد)`);
+      if (clipFrames > 0) partsSummary.push(`🔥 OpenCLIP محلي: ${clipFrames} فريم (${clipCount} رصد)`);
       if (gemSummary) partsSummary.push(gemSummary);
-      if (subHits.length > 0) partsSummary.push(`📝 Subtitle Cues: ${subHits.length}`);
+      if (subHits.length > 0) partsSummary.push(`📝 SRT Cues: ${subHits.length}`);
       file.aiSummary = partsSummary.join('  |  ');
     } else {
       // Built-in fallback if neither NudeNet nor Gemini is configured
