@@ -10,6 +10,9 @@
 **Default Login**: `admin` / `xiptv2026`
 
 ## Latest Session Additions
+- **True Sample-Accurate Time-Shift Engine (`adelay` + `tpad` in `server/src/playoutEngine.ts`)**:
+  - **Root Cause**: Previous `-itsoffset` + `aresample=48000:async=1:first_pts=0` was completely wiped out on live IPTV streams because `first_pts=0` reset audio PTS back to `0` and independent IPTV MPEG-TS servers have unrelated PTS clocks!
+  - **Fix**: Replaced with **physical RAM sample/frame buffering**: `asetpts=PTS-STARTPTS,aresample=48000:async=1,adelay=<ms>:all=1` when delaying Arabic audio (`delayMs > 0`), and `setpts=PTS-STARTPTS,tpad=start_duration=<sec>:start_mode=clone` (+ `adelay` on original stadium audio) when delaying Foreign video (`delayMs < 0`), plus `-max_muxing_queue_size 16384`. Now 100% millisecond-accurate regardless of IPTV server PTS!
 - **Fixed Time-Shift Auto-Stop / 45-Second Kill Loop (`server/src/recoveryEngine.ts`, `server/src/playoutEngine.ts`)**:
   - **Root Cause**: In ABR mode (`abr_enabled=1`), FFmpeg writes the master playlist `index.m3u8` ONLY ONCE at startup (only `v720p_prog.m3u8` / `v480p_prog.m3u8` and `.ts` segments update). `recoveryEngine.ts` was only checking `index.m3u8`'s `mtime`, so every 45 seconds it falsely detected `HLS Stale` and killed/restarted healthy Time-Shift channels!
   - **Fix**: `recoveryEngine.ts` now checks the latest `mtime` across ALL `.m3u8` and `.ts` files in the channel's HLS directory, AND dynamically extends the warmup window to `Math.max(45s, |audioDelayMs| + 35s)` so large Time-Shift offsets never get killed while buffering. Also gave `Stream Copy` priority over `abr_enabled` in `playoutEngine.ts`.

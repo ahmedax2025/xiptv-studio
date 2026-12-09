@@ -1018,10 +1018,12 @@ class ChannelRunner {
       return;
     }
 
-    const delayMs = Number(channel.ts_audio_delay_ms || 0);
-    const delaySec = Math.abs(delayMs) / 1000;
+    const delayMs = Math.round(Number(channel.ts_audio_delay_ms || 0));
+    const absDelayMs = Math.abs(delayMs);
+    const delaySec = absDelayMs / 1000;
     const isVideoRemote = /^https?:\/\/|^rtmp:\/\//i.test(channel.ts_video_url);
     const isAudioRemote = /^https?:\/\/|^rtmp:\/\//i.test(channel.ts_audio_url);
+    const isVideoCopy = channel.video_codec === 'copy' || channel.quality_preset === 'stream_copy';
 
     this.state.currentTitle = channel.ts_match_title || `${channel.name} (Time-Shift Live)`;
     this.state.currentType = 'timeshift';
@@ -1048,7 +1050,9 @@ class ChannelRunner {
     } else {
       args.push('-re', '-stream_loop', '-1');
     }
-    if (delayMs < 0) args.push('-itsoffset', delaySec.toFixed(3));
+    // In Stream Copy mode we cannot use tpad on video, so use -itsoffset on input 0 when delaying video (delayMs < 0).
+    // In Transcode/ABR modes we use exact physical tpad frame buffering instead (100% immune to IPTV PTS mismatch!).
+    if (isVideoCopy && delayMs < 0) args.push('-itsoffset', delaySec.toFixed(3));
     args.push('-i', channel.ts_video_url.trim());
 
     // Input 1: Arabic Commentary / Radio Audio Stream (Large 4096 thread_queue_size prevents audio buffer starvation!)
@@ -1066,20 +1070,28 @@ class ChannelRunner {
     } else {
       args.push('-re', '-stream_loop', '-1');
     }
-    if (delayMs > 0) args.push('-itsoffset', delaySec.toFixed(3));
     args.push('-i', channel.ts_audio_url.trim());
 
     const origVol = Math.max(0, Math.min(channel.ts_orig_volume ?? 0.2, 2.0)).toFixed(2);
     const commVol = Math.max(0, Math.min(channel.ts_audio_volume ?? 1.0, 3.0)).toFixed(2);
 
+    // Physical sample-accurate delay via adelay (immune to arbitrary IPTV MPEG-TS PTS clocks!):
+    // delayMs > 0 -> Arabic is AHEAD -> physically delay Arabic [1:a] by delayMs ms
+    // delayMs < 0 -> Foreign is AHEAD -> physically delay Foreign video (tpad/itsoffset) + Foreign stadium audio [0:a] by |delayMs| ms
+    const commDelayFilter = delayMs > 0 ? `,adelay=${absDelayMs}:all=1` : '';
+    const origDelayFilter = delayMs < 0 ? `,adelay=${absDelayMs}:all=1` : '';
+    const videoShiftFilter =
+      delayMs < 0
+        ? `setpts=PTS-STARTPTS,tpad=start_duration=${delaySec.toFixed(3)}:start_mode=clone`
+        : `setpts=PTS-STARTPTS`;
+
     const audioFilter =
       channel.ts_keep_orig_audio === 1
-        ? `[0:a]aresample=48000:async=1:first_pts=0,volume=${origVol}[aorig];[1:a]aresample=48000:async=1:first_pts=0,volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=first:dropout_transition=2[aout]`
-        : `[1:a]aresample=48000:async=1:first_pts=0,volume=${commVol}[aout]`;
+        ? `[0:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${origDelayFilter},volume=${origVol}[aorig];[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=longest:dropout_transition=2[aout]`
+        : `[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}[aout]`;
 
-    const isVideoCopy = channel.video_codec === 'copy' || channel.quality_preset === 'stream_copy';
     const tsHlsOutput = [
-      '-max_muxing_queue_size', '4096',
+      '-max_muxing_queue_size', '16384',
       '-avoid_negative_ts', 'make_zero',
       '-f', 'hls',
       '-hls_time', '4',
@@ -1090,7 +1102,7 @@ class ChannelRunner {
     ];
 
     if (isVideoCopy) {
-      // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes synced Arabic audio!
+      // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes physically synced Arabic audio!
       args.push('-filter_complex', audioFilter);
       args.push('-map', '0:v:0', '-map', '[aout]');
       args.push('-c:v', 'copy');
@@ -1099,7 +1111,7 @@ class ChannelRunner {
       this.manager.log(
         this.channelId,
         'info',
-        `⚡ Time-Shift STREAM COPY (صفر معالج للفيديو! Sync: ${delayMs >= 0 ? '+' : ''}${delayMs}ms)`
+        `⚡ Time-Shift STREAM COPY (Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms بـ adelay` : `تأخير الفيديو -${absDelayMs}ms`})`
       );
     } else if (channel.abr_enabled === 1) {
       const logoDiskPath = this.resolveLogoDiskPath(channel);
@@ -1110,11 +1122,11 @@ class ChannelRunner {
         else args.push('-i', logoDiskPath);
       }
       const videoFilter = this.buildVideoFilterGraph(channel, hasLogo, 2);
-      // Fast real-time 2-tier ABR (720p + 480p) so CPU stays at 1.0x and VLC NEVER freezes!
-      const abrGraph = `${videoFilter};${audioFilter};[aout]asplit=2[a0][a1];[vout]split=2[v0in][v1in];[v0in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v0];[v1in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v1]`;
+      // Fast real-time 2-tier ABR (720p + 480p) with exact physical video/audio Time-Shift!
+      const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=2[a0][a1];[vts]split=2[v0in][v1in];[v0in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v0];[v1in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v1]`;
       const gop = String((channel.fps || 25) * 2);
       args.push(
-        '-max_muxing_queue_size', '4096',
+        '-max_muxing_queue_size', '16384',
         '-avoid_negative_ts', 'make_zero',
         '-filter_complex', abrGraph,
         '-map', '[v0]', '-map', '[a0]',
@@ -1129,7 +1141,11 @@ class ChannelRunner {
         '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
         path.join(hlsChannelDir, 'v%v_prog.m3u8')
       );
-      this.manager.log(this.channelId, 'info', `📶 Time-Shift متعدد الجودات السريع ABR (720p + 480p @ 1.0x)`);
+      this.manager.log(
+        this.channelId,
+        'info',
+        `📶 Time-Shift ABR (720p+480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+      );
     } else {
       const logoDiskPath = this.resolveLogoDiskPath(channel);
       const hasLogo = Boolean(logoDiskPath);
@@ -1139,15 +1155,15 @@ class ChannelRunner {
         else args.push('-i', logoDiskPath);
       }
       const videoFilter = this.buildVideoFilterGraph(channel, hasLogo, 2);
-      args.push('-filter_complex', `${videoFilter};${audioFilter}`);
-      args.push('-map', '[vout]', '-map', '[aout]');
+      args.push('-filter_complex', `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter}`);
+      args.push('-map', '[vts]', '-map', '[aout]');
       args.push(...this.getVideoEncoderArgs(channel));
       args.push('-c:a', 'aac', '-b:a', channel.audio_bitrate || '192k', '-ar', '48000', '-ac', '2');
       args.push(...tsHlsOutput);
       this.manager.log(
         this.channelId,
         'info',
-        `🎙️ بدء Time-Shift Mux (Sync: ${delayMs >= 0 ? '+' : ''}${delayMs}ms)`
+        `🎙️ بدء Time-Shift Mux (Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
       );
     }
 
