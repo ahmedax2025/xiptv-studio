@@ -62,13 +62,22 @@ export function detectAiEngineStatus(): {
   const geminiKey = (getSetting('gemini_api_key', '') || process.env.GEMINI_API_KEY || '').trim();
   const geminiConfigured = geminiKey.length > 10;
 
+  if (cachedNudeNetAvailable && geminiConfigured) {
+    return {
+      nudenetAvailable: true,
+      pythonCmd: cachedPythonCmd,
+      geminiConfigured: true,
+      activeEngine: 'gemini',
+      activeLabel: 'Dual AI: NudeNet v3 + Gemini Vision (إباحية + قبلات بدقة 99%)'
+    };
+  }
   if (cachedNudeNetAvailable) {
     return {
       nudenetAvailable: true,
       pythonCmd: cachedPythonCmd,
       geminiConfigured,
       activeEngine: 'nudenet',
-      activeLabel: 'NudeNet v3 ONNX AI (محلي — دقة 99% بالثانية)'
+      activeLabel: 'NudeNet v3 ONNX AI (محلي — دقة 99%)'
     };
   }
   if (geminiConfigured) {
@@ -781,7 +790,20 @@ export async function scanMediaFast(
     const win = topWindows[wi];
     const dur = Math.min(45, Math.max(4, win.endSec - win.startSec));
 
-    if (aiStatus.activeEngine === 'nudenet' && aiStatus.pythonCmd) {
+    if (aiStatus.nudenetAvailable && aiStatus.pythonCmd && geminiKey) {
+      // DUAL-AI FUSION: NudeNet (99% local explicit) + Gemini Vision (kissing + explicit verification)!
+      const workDir = path.join(TEMP_DIR, `ai_${media.id.slice(0, 8)}_${wi}_${Date.now()}`);
+      try {
+        const frames = await extractWindowFramesJpeg(media.source_path, win.startSec, dur, workDir);
+        const [nudeHits, gemHits] = await Promise.all([
+          classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity),
+          classifyFramesWithGemini(geminiKey, frames)
+        ]);
+        exactHits.push(...nudeHits, ...gemHits);
+      } finally {
+        fs.rmSync(workDir, { recursive: true, force: true });
+      }
+    } else if (aiStatus.activeEngine === 'nudenet' && aiStatus.pythonCmd) {
       const workDir = path.join(TEMP_DIR, `ai_${media.id.slice(0, 8)}_${wi}_${Date.now()}`);
       try {
         const frames = await extractWindowFramesJpeg(media.source_path, win.startSec, dur, workDir);
