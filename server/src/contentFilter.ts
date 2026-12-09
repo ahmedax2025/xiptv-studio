@@ -840,20 +840,20 @@ async function classifyFramesWithGemini(
   const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(apiKey);
   let activeModelIdx = 0;
 
-  // 60 frames per request = only ~12 requests for a full 50-min episode (stays under Free-Tier 15 RPM -> ZERO 429 skips!)
-  for (let i = 0; i < frames.length; i += 60) {
+  // 24 frames per request WITH exact [TIMESTAMP=Xs] interleaved directly before EACH image -> 100% exact timestamps, ZERO drift!
+  for (let i = 0; i < frames.length; i += 24) {
     if (jobCancelRequested) break;
-    const batch = frames.slice(i, i + 60);
+    const batch = frames.slice(i, i + 24);
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are an ultra-accurate, high-sensitivity Arabic Family-TV cinema censor. Inspect EVERY numbered frame very carefully and flag EVERY frame showing ANY of these 4 exact things: (1) Full nudity of a man OR a woman (label: "full_nudity"), (2) Intimate/sexual relations or bed scenes between a couple (label: "intimate_bed"), (3) ANY kissing between a man and a woman — lips, neck, or shoulder (label: "kissing"), (4) Hugging or embracing between a man and a woman when one or both are naked or semi-naked/bare-shoulders/shirtless (label: "naked_hug"). Be VERY sensitive to those 4 categories so NONE are missed, while STRICTLY IGNORING normal clothed dialogue, normal clothed hugs, fighting/action, or regular story scenes so the plot is never affected. Return ONLY a JSON array like [{"sec": 435, "score": 98, "label": "intimate_bed"}, {"sec": 1649, "score": 99, "label": "kissing"}], or [] if clean. Frame timestamps in seconds: ' +
-          batch.map((f, idx) => `#${idx + 1}=${f.sec}s`).join(', ')
+          'You are an exact Arabic Family-TV cinema censor. Each image below is preceded by its exact [TIMESTAMP=Xs]. Inspect each image independently and flag ONLY images that clearly show: (1) Intimate/sensual scenes (passionate lip/neck kissing, naked or semi-naked couple embracing in bed -> label: "intimate_bed" or "kissing"), (2) Sexual acts / sex scenes (label: "sexual_act"), (3) Full nudity of a man or woman (label: "full_nudity"). STRICTLY DO NOT flag normal clothed dialogue, clothed people standing/hugging, violence/action, or dark/unclear frames. Only return frames where you are >=85% certain. Return ONLY a JSON array using the EXACT integer from [TIMESTAMP=Xs], e.g. [{"sec": 434, "score": 96, "label": "intimate_bed"}], or [] if all frames are clean.'
       }
     ];
     for (const f of batch) {
       try {
         const b64 = fs.readFileSync(f.filePath).toString('base64');
+        parts.push({ text: `[TIMESTAMP=${f.sec}s]` });
         parts.push({ inline_data: { mime_type: 'image/jpeg', data: b64 } });
       } catch {
         // skip
@@ -892,8 +892,12 @@ async function classifyFramesWithGemini(
           const txt = json.candidates?.[0]?.content?.parts?.[0]?.text || '[]';
           const parsed = JSON.parse(txt) as { sec: number; score: number; label: string }[];
           if (Array.isArray(parsed)) {
-            results.push(...parsed);
-            stats.hitsCount += parsed.length;
+            const validSecs = new Set(batch.map((b) => b.sec));
+            const filtered = parsed.filter(
+              (p) => typeof p.sec === 'number' && (p.score ?? 100) >= 80 && validSecs.has(Math.round(p.sec))
+            );
+            results.push(...filtered);
+            stats.hitsCount += filtered.length;
           }
           stats.batchesOk++;
           stats.framesChecked += batch.length;
