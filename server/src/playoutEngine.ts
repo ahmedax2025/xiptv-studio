@@ -843,21 +843,22 @@ class ChannelRunner {
       );
       args.push(...this.buildOutputArgs(channel, hlsChannelDir, this.segmentInitialized));
     } else if (channel.abr_enabled === 1) {
-      // Multi-Quality Adaptive Bitrate HLS (1080p + 720p + 480p in one pass!)
+      // 3-Tier Hybrid Multi-Quality ABR: Track 0 = Original Stream Copy (ZERO CPU!) + Track 1 = 720p + Track 2 = 480p
       const logoDiskPath = this.resolveLogoDiskPath(channel);
       const hasLogo = Boolean(logoDiskPath);
       if (hasLogo && logoDiskPath) args.push('-i', logoDiskPath);
       const baseGraph = this.buildVideoFilterGraph(channel, hasLogo, 1);
-      const abrGraph = `${baseGraph};[vout]split=3[v0in][v1in][v2in];[v0in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v0];[v1in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v1];[v2in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v2]`;
+      const abrGraph = `${baseGraph};[vout]split=2[v1in][v2in];[v1in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v2in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
       const gop = String((channel.fps || 25) * 2);
       args.push(
         '-filter_complex',
         abrGraph,
-        '-map', '[v0]', '-map', '0:a?',
-        '-map', '[v1]', '-map', '0:a?',
-        '-map', '[v2]', '-map', '0:a?',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop,
-        '-b:v:0', '3500k', '-b:v:1', '2000k', '-b:v:2', '1000k',
+        '-map', '0:v:0', '-map', '0:a?',
+        '-map', '[v720]', '-map', '0:a?',
+        '-map', '[v480]', '-map', '0:a?',
+        '-c:v:0', 'copy',
+        '-c:v:1', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:1', '2200k',
+        '-c:v:2', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:2', '1000k',
         '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
         '-f', 'hls',
         '-hls_time', '4',
@@ -865,11 +866,11 @@ class ChannelRunner {
         '-hls_delete_threshold', '6',
         '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
         '-master_pl_name', 'index.m3u8',
-        '-var_stream_map', 'v:0,a:0 v:1,a:1 v:2,a:2',
+        '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:720p v:2,a:2,name:480p',
         '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
         path.join(hlsChannelDir, 'v%v_prog.m3u8')
       );
-      this.manager.log(this.channelId, 'info', `📶 تشغيل متعدد الجودات ABR (1080p + 720p + 480p): ${media.title}`);
+      this.manager.log(this.channelId, 'info', `📶 تشغيل متعدد الجودات ABR (الأصلية Stream Copy + 720p + 480p): ${media.title}`);
     } else {
       const logoDiskPath = this.resolveLogoDiskPath(channel);
       const hasLogo = Boolean(logoDiskPath);
@@ -1088,7 +1089,42 @@ class ChannelRunner {
       path.join(hlsChannelDir, 'index.m3u8')
     ];
 
-    if (isVideoCopy) {
+    if (channel.abr_enabled === 1) {
+      // 3-Tier Hybrid ABR: Track 0 = Original Source (Stream Copy, 0 CPU!) + Track 1 = 720p + Track 2 = 480p
+      const logoDiskPath = this.resolveLogoDiskPath(channel);
+      const hasLogo = Boolean(logoDiskPath);
+      if (hasLogo && logoDiskPath) {
+        if (/\.(gif|webp|webm|mov)$/i.test(logoDiskPath)) args.push('-stream_loop', '-1', '-i', logoDiskPath);
+        else if ((channel.logo_animation || 'none') !== 'none') args.push('-loop', '1', '-r', String(channel.fps || 25), '-i', logoDiskPath);
+        else args.push('-i', logoDiskPath);
+      }
+      const videoFilter = this.buildVideoFilterGraph(channel, hasLogo, 2);
+      const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=3[a0][a1][a2];[vts]split=2[v1in][v2in];[v1in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v2in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
+      const gop = String((channel.fps || 25) * 2);
+      args.push(
+        '-max_muxing_queue_size', '16384',
+        '-avoid_negative_ts', 'make_zero',
+        '-filter_complex', abrGraph,
+        '-map', '0:v:0', '-map', '[a0]',
+        '-map', '[v720]', '-map', '[a1]',
+        '-map', '[v480]', '-map', '[a2]',
+        '-c:v:0', 'copy',
+        '-c:v:1', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:1', '2200k',
+        '-c:v:2', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:2', '1000k',
+        '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
+        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
+        '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+        '-master_pl_name', 'index.m3u8',
+        '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:720p v:2,a:2,name:480p',
+        '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
+        path.join(hlsChannelDir, 'v%v_prog.m3u8')
+      );
+      this.manager.log(
+        this.channelId,
+        'info',
+        `📶 Time-Shift ABR (الأصلية Stream Copy + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+      );
+    } else if (isVideoCopy) {
       // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes physically synced Arabic audio!
       args.push('-filter_complex', audioFilter);
       args.push('-map', '0:v:0', '-map', '[aout]');
@@ -1099,39 +1135,6 @@ class ChannelRunner {
         this.channelId,
         'info',
         `⚡ Time-Shift STREAM COPY (Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms بـ adelay` : `تأخير الفيديو -${absDelayMs}ms`})`
-      );
-    } else if (channel.abr_enabled === 1) {
-      const logoDiskPath = this.resolveLogoDiskPath(channel);
-      const hasLogo = Boolean(logoDiskPath);
-      if (hasLogo && logoDiskPath) {
-        if (/\.(gif|webp|webm|mov)$/i.test(logoDiskPath)) args.push('-stream_loop', '-1', '-i', logoDiskPath);
-        else if ((channel.logo_animation || 'none') !== 'none') args.push('-loop', '1', '-r', String(channel.fps || 25), '-i', logoDiskPath);
-        else args.push('-i', logoDiskPath);
-      }
-      const videoFilter = this.buildVideoFilterGraph(channel, hasLogo, 2);
-      // Fast real-time 2-tier ABR (720p + 480p) with exact physical video/audio Time-Shift!
-      const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=2[a0][a1];[vts]split=2[v0in][v1in];[v0in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v0];[v1in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v1]`;
-      const gop = String((channel.fps || 25) * 2);
-      args.push(
-        '-max_muxing_queue_size', '16384',
-        '-avoid_negative_ts', 'make_zero',
-        '-filter_complex', abrGraph,
-        '-map', '[v0]', '-map', '[a0]',
-        '-map', '[v1]', '-map', '[a1]',
-        '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop,
-        '-b:v:0', '2200k', '-b:v:1', '1000k',
-        '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
-        '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
-        '-master_pl_name', 'index.m3u8',
-        '-var_stream_map', 'v:0,a:0,name:720p v:1,a:1,name:480p',
-        '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
-        path.join(hlsChannelDir, 'v%v_prog.m3u8')
-      );
-      this.manager.log(
-        this.channelId,
-        'info',
-        `📶 Time-Shift ABR (720p+480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
       );
     } else {
       const logoDiskPath = this.resolveLogoDiskPath(channel);

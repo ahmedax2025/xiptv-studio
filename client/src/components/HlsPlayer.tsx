@@ -18,14 +18,21 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
   compact = false
 }) => {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
   const [muted, setMuted] = useState(true);
   const [statusText, setStatusText] = useState<'idle' | 'loading' | 'playing' | 'waiting'>('idle');
   const [reloadKey, setReloadKey] = useState(0);
+  const [levels, setLevels] = useState<{ index: number; label: string; height: number }[]>([]);
+  const [selectedLevel, setSelectedLevel] = useState<number>(-1); // -1 = Auto ABR
+  const [activeHeight, setActiveHeight] = useState<number>(0);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !isLive || !src) {
       setStatusText('idle');
+      setLevels([]);
+      setSelectedLevel(-1);
+      setActiveHeight(0);
       return;
     }
 
@@ -43,16 +50,34 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
           manifestLoadingMaxRetry: 10,
           manifestLoadingRetryDelay: 1500
         });
+        hlsRef.current = hls;
         hls.loadSource(bustSrc);
         hls.attachMedia(video);
-        hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
+          const parsedLevels = (data.levels || []).map((lv, idx) => {
+            const urlName = String(lv.url?.[0] || '');
+            const isSource = urlName.includes('vsource_') || lv.height >= 1080;
+            const label = isSource
+              ? `الأصلية (${lv.height ? `${lv.height}p` : 'Source'})`
+              : lv.height
+              ? `${lv.height}p`
+              : `Track ${idx + 1}`;
+            return { index: idx, label, height: lv.height || 0 };
+          });
+          setLevels(parsedLevels);
+          setSelectedLevel(-1);
           video.play().catch(() => {});
           setStatusText('playing');
+        });
+        hls.on(Hls.Events.LEVEL_SWITCHED, (_ev, data) => {
+          const lv = hls?.levels?.[data.level];
+          if (lv?.height) setActiveHeight(lv.height);
         });
         hls.on(Hls.Events.ERROR, (_ev, data) => {
           if (data.fatal) {
             setStatusText('waiting');
             hls?.destroy();
+            hlsRef.current = null;
             retryTimer = setTimeout(() => setReloadKey((k) => k + 1), 2500);
           }
         });
@@ -68,8 +93,16 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
     return () => {
       if (retryTimer) clearTimeout(retryTimer);
       if (hls) hls.destroy();
+      hlsRef.current = null;
     };
   }, [src, isLive, reloadKey]);
+
+  const handleQualityChange = (levelIdx: number) => {
+    setSelectedLevel(levelIdx);
+    if (hlsRef.current) {
+      hlsRef.current.currentLevel = levelIdx; // -1 = Auto ABR, >= 0 = Lock specific quality
+    }
+  };
 
   const toggleFullscreen = () => {
     if (videoRef.current?.requestFullscreen) {
@@ -96,7 +129,7 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
               ON AIR
             </div>
             <div className="rounded-md bg-black/70 backdrop-blur-md px-2 py-0.5 font-mono text-[11px] text-slate-200 border border-white/10">
-              {resolution}
+              {activeHeight > 0 ? `${activeHeight}p${selectedLevel === -1 ? ' AUTO' : ''}` : resolution}
             </div>
           </div>
 
@@ -125,13 +158,30 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
                 <RefreshCw className="h-4 w-4" />
               </button>
             </div>
-            <button
-              onClick={toggleFullscreen}
-              className="rounded-lg bg-black/75 hover:bg-indigo-600 p-1.5 text-white transition"
-              title="ملء الشاشة"
-            >
-              <Maximize2 className="h-4 w-4" />
-            </button>
+            <div className="flex items-center gap-1.5">
+              {levels.length > 1 && (
+                <select
+                  value={selectedLevel}
+                  onChange={(e) => handleQualityChange(Number(e.target.value))}
+                  className="rounded-lg bg-black/85 border border-indigo-500/50 px-2 py-1 text-[11px] font-bold text-white outline-none cursor-pointer"
+                  title="تبديل جودة البث (تلقائي حسب السرعة أو تثبيت جودة)"
+                >
+                  <option value={-1}>⚡ تلقائي (Auto{activeHeight ? ` ${activeHeight}p` : ''})</option>
+                  {levels.map((lv) => (
+                    <option key={lv.index} value={lv.index}>
+                      {lv.label}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                onClick={toggleFullscreen}
+                className="rounded-lg bg-black/75 hover:bg-indigo-600 p-1.5 text-white transition"
+                title="ملء الشاشة"
+              >
+                <Maximize2 className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </>
       ) : (

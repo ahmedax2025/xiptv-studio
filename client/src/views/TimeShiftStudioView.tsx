@@ -384,7 +384,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 >
                   <p className="font-black">📶 مالتي كوالتي من نفس اللينك (ABR)</p>
                   <p className="text-[11px] opacity-80 mt-0.5">
-                    يخرج 1080p + 720p + 480p أوتوماتيك من نفس رابط index.m3u8 بضغطة زر!
+                    يخرج الأصلية (Stream Copy) + 720p + 480p من نفس رابط index.m3u8 مع تبديل تلقائي حسب السرعة أو تثبيت جودة!
                   </p>
                 </button>
               </div>
@@ -956,6 +956,29 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                     {copiedKey === 'ts' ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
                   </button>
                 </div>
+                {abrEnabled && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    <span className="text-[10px] text-slate-400">روابط تثبيت جودة معينة:</span>
+                    {[
+                      { key: 'src', label: 'الأصلية (Copy)', file: 'vsource_prog.m3u8' },
+                      { key: '720', label: '720p HD', file: 'v720p_prog.m3u8' },
+                      { key: '480', label: '480p SD', file: 'v480p_prog.m3u8' }
+                    ].map((q) => (
+                      <button
+                        key={q.key}
+                        onClick={() => {
+                          navigator.clipboard.writeText(`${window.location.origin}/live/${selected.slug}/${q.file}`);
+                          setCopiedKey(q.key);
+                          onToast(`تم نسخ رابط جودة ${q.label}!`);
+                          setTimeout(() => setCopiedKey(''), 1600);
+                        }}
+                        className="rounded-md bg-indigo-950/80 hover:bg-indigo-700 border border-indigo-500/40 px-2 py-0.5 text-[10px] font-bold text-indigo-200 transition"
+                      >
+                        {copiedKey === q.key ? '✓ تم النسخ' : q.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div className="flex items-center gap-2">

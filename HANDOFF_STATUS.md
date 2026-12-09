@@ -10,6 +10,9 @@
 **Default Login**: `admin` / `xiptv2026`
 
 ## Latest Session Additions
+- **3-Tier Hybrid Multi-Quality ABR (`Source Stream Copy + 720p + 480p`) + Interactive Player Quality Selector (`server/src/playoutEngine.ts`, `client/src/components/HlsPlayer.tsx`, `client/src/views/TimeShiftStudioView.tsx`)**:
+  - Single FFmpeg pass outputs Master `index.m3u8` with 3 tracks: `vsource_prog.m3u8` (`-c:v:0 copy` original 4K/FHD zero-CPU!), `v720p_prog.m3u8` (`1280x720 @ 2200k`), and `v480p_prog.m3u8` (`854x480 @ 1000k`) for both Time-Shift and Cinema Playout.
+  - Added live quality switcher inside `HlsPlayer.tsx` (`⚡ تلقائي Auto` + manual lock for `الأصلية Source` / `720p` / `480p`), plus 1-click direct locked-quality link buttons in `TimeShiftStudioView.tsx`.
 - **VLC HLS Auto-Close Fix (`server/src/playoutEngine.ts`, `server/src/multiviewEngine.ts`, `server/src/index.ts`)**:
   - Added `+temp_file` to all FFmpeg `-hls_flags` (atomic playlist rename so VLC NEVER reads a 0-byte/half-written `index.m3u8`).
   - Added `-hls_delete_threshold 6` + `-hls_time 4 -hls_list_size 10` so VLC NEVER hits a 404 on recently rotated `.ts` segments.
