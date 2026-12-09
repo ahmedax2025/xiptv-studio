@@ -650,13 +650,14 @@ async function classifyFramesWithGemini(
   const models = ['gemini-2.0-flash', 'gemini-2.5-flash'];
   let activeModelIdx = 0;
 
-  for (let i = 0; i < frames.length; i += 16) {
+  // 60 frames per request = only ~12 requests for a full 50-min episode (stays under Free-Tier 15 RPM -> ZERO 429 skips!)
+  for (let i = 0; i < frames.length; i += 60) {
     if (jobCancelRequested) break;
-    const batch = frames.slice(i, i + 16);
+    const batch = frames.slice(i, i + 60);
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are a strict Arabic Family-TV (MBC/OSN) cinema censor. Inspect each numbered frame carefully. Flag EVERY frame showing ANY of the following: (1) explicit nudity or sexual acts, (2) lip-to-lip kissing OR sensual neck/shoulder kissing, (3) intimate bedroom/bed scenes (bare-shoulder or shirtless couples in bed, sensual caressing, implied sexual intimacy, passionate expressions in bed), (4) sexual lingerie/underwear/stripping/shower scenes. Do NOT flag normal clothed dialogue, action, violence, or story scenes. Return ONLY a JSON array like [{"sec": 435, "score": 97, "label": "intimate_bed"}] or [{"sec": 120, "score": 95, "label": "kissing"}] or [{"sec": 300, "score": 99, "label": "explicit"}], or [] if clean. Frame timestamps in seconds: ' +
+          'You are a strict Arabic Family-TV (MBC/OSN) cinema censor. Inspect EVERY numbered frame carefully. Flag EVERY frame showing ANY of the following: (1) explicit nudity or sexual acts, (2) lip-to-lip kissing OR sensual neck/shoulder kissing, (3) intimate bedroom/bed scenes (bare-shoulder or shirtless couples in bed, sensual caressing, implied sexual intimacy, passionate expressions in bed), (4) sexual lingerie/underwear/stripping/shower scenes. Do NOT flag normal clothed dialogue, action, violence, or story scenes. Return ONLY a JSON array like [{"sec": 435, "score": 97, "label": "intimate_bed"}, {"sec": 1649, "score": 98, "label": "kissing"}], or [] if clean. Frame timestamps in seconds: ' +
           batch.map((f, idx) => `#${idx + 1}=${f.sec}s`).join(', ')
       }
     ];
@@ -670,7 +671,7 @@ async function classifyFramesWithGemini(
     }
 
     let ok = false;
-    for (let attempt = 0; attempt < 2 && !ok; attempt++) {
+    for (let attempt = 0; attempt < 3 && !ok; attempt++) {
       const model = models[activeModelIdx % models.length];
       stats.modelUsed = model;
       try {
@@ -691,7 +692,7 @@ async function classifyFramesWithGemini(
               ],
               generationConfig: { temperature: 0, responseMimeType: 'application/json' }
             }),
-            signal: AbortSignal.timeout(25000)
+            signal: AbortSignal.timeout(45000)
           }
         );
         if (resp.ok) {
@@ -712,6 +713,7 @@ async function classifyFramesWithGemini(
           stats.lastError = `HTTP ${resp.status}: ${errTxt.slice(0, 120)}`;
           if (resp.status === 404 || resp.status === 429) {
             activeModelIdx++;
+            if (resp.status === 429) await new Promise((r) => setTimeout(r, 2500));
           } else {
             break;
           }
