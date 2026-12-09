@@ -463,15 +463,18 @@ async function extractWindowFramesJpeg(
 }
 
 /**
- * STAGE 2A: Real Local NudeNet v3 ONNX Neural Network (99% accurate, detects ONLY explicit body parts!)
+ * Real Local NudeNet v3 ONNX Neural Network — scans ALL frames directly (2s by 2s across the ENTIRE movie/episode!)
+ * Loads ONNX model ONCE and streams progress via stdout so our live % bar updates smoothly!
  */
 async function classifyFramesWithNudeNet(
   pythonCmd: string,
   frames: { sec: number; filePath: string }[],
-  sensitivity: 'low' | 'medium' | 'strict'
+  sensitivity: 'low' | 'medium' | 'strict',
+  onProgress?: (done: number, total: number) => void
 ): Promise<{ sec: number; score: number; label: string }[]> {
   if (frames.length === 0) return [];
-  const minConf = sensitivity === 'strict' ? 0.35 : sensitivity === 'low' ? 0.6 : 0.45;
+  const minConf = sensitivity === 'strict' ? 0.22 : sensitivity === 'low' ? 0.45 : 0.30;
+  const includeCovered = sensitivity === 'strict' ? '1' : '0';
   const script = `
 import json, sys
 from nudenet import NudeDetector
@@ -482,11 +485,18 @@ EXPLICIT = {
   "BUTTOCKS_EXPOSED",
   "ANUS_EXPOSED"
 }
+COVERED = {
+  "FEMALE_BREAST_COVERED",
+  "FEMALE_GENITALIA_COVERED",
+  "BUTTOCKS_COVERED"
+}
 det = NudeDetector()
 items = json.loads(sys.stdin.read())
 min_conf = float(sys.argv[1])
+inc_cov = sys.argv[2] == "1"
+total = len(items)
 out = []
-for it in items:
+for idx, it in enumerate(items):
   try:
     res = det.detect(it["filePath"])
     best = 0.0
@@ -497,48 +507,65 @@ for it in items:
       if c in EXPLICIT and s >= min_conf and s > best:
         best = s
         lbl = c
-    if best >= min_conf:
+      elif inc_cov and c in COVERED and s >= 0.55 and s > best:
+        best = s
+        lbl = c
+    if best > 0.0:
       out.append({"sec": it["sec"], "score": int(best * 100), "label": lbl})
   except Exception:
     pass
-print(json.dumps(out))
+  if (idx + 1) % 25 == 0 or (idx + 1) == total:
+    print("PROG:" + str(idx + 1) + "/" + str(total), flush=True)
+print("RESULT:" + json.dumps(out), flush=True)
 `;
   return new Promise((resolve) => {
-    const proc = spawn(pythonCmd, ['-c', script, String(minConf)], { stdio: ['pipe', 'pipe', 'ignore'] });
-    let stdout = '';
-    proc.stdout.on('data', (c: Buffer) => {
-      stdout += c.toString();
+    const proc = trackProc(spawn(pythonCmd, ['-c', script, String(minConf), includeCovered], { stdio: ['pipe', 'pipe', 'ignore'] }));
+    let buf = '';
+    let resultJson = '[]';
+    proc.stdout?.on('data', (c: Buffer) => {
+      buf += c.toString();
+      const lines = buf.split(/\r?\n/);
+      buf = lines.pop() || '';
+      for (const line of lines) {
+        if (line.startsWith('PROG:') && onProgress) {
+          const [d, t] = line.slice(5).split('/').map((n) => parseInt(n, 10));
+          if (!Number.isNaN(d) && !Number.isNaN(t)) onProgress(d, t);
+        } else if (line.startsWith('RESULT:')) {
+          resultJson = line.slice(7);
+        }
+      }
     });
     proc.on('close', () => {
       try {
-        const parsed = JSON.parse(stdout.trim()) as { sec: number; score: number; label: string }[];
+        const parsed = JSON.parse(resultJson) as { sec: number; score: number; label: string }[];
         resolve(Array.isArray(parsed) ? parsed : []);
       } catch {
         resolve([]);
       }
     });
     proc.on('error', () => resolve([]));
-    proc.stdin.write(JSON.stringify(frames));
-    proc.stdin.end();
+    proc.stdin?.write(JSON.stringify(frames));
+    proc.stdin?.end();
   });
 }
 
 /**
- * STAGE 2B: Optional Gemini Vision AI (2.0 Flash) — examines suspect frames and returns exact explicit seconds!
+ * Gemini 2.0 Flash Vision AI WITH safetySettings=BLOCK_NONE (essential so Gemini never blocks moderation frames!)
+ * Detects explicit nudity, sexual acts, AND passionate kissing shots down to 2-second precision!
  */
 async function classifyFramesWithGemini(
   apiKey: string,
   frames: { sec: number; filePath: string }[]
 ): Promise<{ sec: number; score: number; label: string }[]> {
   if (frames.length === 0) return [];
-  // Batch up to 16 frames per request
   const results: { sec: number; score: number; label: string }[] = [];
   for (let i = 0; i < frames.length; i += 16) {
+    if (jobCancelRequested) break;
     const batch = frames.slice(i, i + 16);
     const parts: Record<string, unknown>[] = [
       {
         text:
-          'You are an ultra-accurate Arabic family-cinema content filter. Inspect each numbered frame carefully. Identify ONLY the exact frames showing: (1) explicit nudity or sexual acts, OR (2) passionate/intimate lip-to-lip kissing. Do NOT flag normal dialogue, regular faces, hugging, fighting, or story scenes so the plot is never affected. Return ONLY a JSON array like [{"sec": 123, "score": 96, "label": "kissing"}] or [{"sec": 456, "score": 99, "label": "explicit"}], or [] if clean. Frame timestamps in seconds: ' +
+          'You are an ultra-accurate Arabic family-cinema content filter. Inspect each numbered frame carefully. Identify ONLY the exact frames showing: (1) explicit nudity, underwear/lingerie sexual scenes, or sexual acts, OR (2) passionate/intimate lip-to-lip kissing. Do NOT flag normal dialogue, regular faces, action, or story scenes. Return ONLY a JSON array like [{"sec": 123, "score": 96, "label": "kissing"}] or [{"sec": 456, "score": 99, "label": "explicit"}], or [] if clean. Frame timestamps in seconds: ' +
           batch.map((f, idx) => `#${idx + 1}=${f.sec}s`).join(', ')
       }
     ];
@@ -560,9 +587,15 @@ async function classifyFramesWithGemini(
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             contents: [{ parts }],
+            safetySettings: [
+              { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_NONE' },
+              { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_NONE' }
+            ],
             generationConfig: { temperature: 0, responseMimeType: 'application/json' }
           }),
-          signal: AbortSignal.timeout(20000)
+          signal: AbortSignal.timeout(25000)
         }
       );
       if (resp.ok) {
@@ -574,10 +607,72 @@ async function classifyFramesWithGemini(
         if (Array.isArray(parsed)) results.push(...parsed);
       }
     } catch {
-      // ignore network error
+      // ignore transient network error
     }
   }
   return results;
+}
+
+/**
+ * Extracts 1 tiny JPEG frame every 2 seconds across the ENTIRE movie/episode rapidly using FFmpeg.
+ */
+async function extractFullMovieFramesEvery2Sec(
+  sourcePath: string,
+  outDir: string,
+  totalDur: number,
+  onProgress?: (pct: number) => void
+): Promise<{ sec: number; filePath: string }[]> {
+  fs.mkdirSync(outDir, { recursive: true });
+  await new Promise<void>((resolve, reject) => {
+    const proc = trackProc(
+      spawn(
+        FFMPEG_BIN,
+        [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-stats',
+          '-y',
+          '-i',
+          sourcePath,
+          '-an',
+          '-sn',
+          '-dn',
+          '-vf',
+          'fps=1/2,scale=320:-1',
+          '-q:v',
+          '6',
+          path.join(outDir, 'f_%05d.jpg')
+        ],
+        { stdio: ['ignore', 'ignore', 'pipe'] }
+      )
+    );
+    let errTail = '';
+    proc.stderr?.on('data', (c: Buffer) => {
+      const txt = c.toString();
+      errTail = txt.slice(-200);
+      const m = txt.match(/time=(\d+):(\d+):(\d+)/);
+      if (m && totalDur > 0 && onProgress) {
+        const curSec = parseInt(m[1], 10) * 3600 + parseInt(m[2], 10) * 60 + parseInt(m[3], 10);
+        onProgress(Math.min(100, Math.round((curSec / totalDur) * 100)));
+      }
+    });
+    proc.on('error', (e) => reject(e));
+    proc.on('close', (code) => {
+      if (jobCancelRequested) return resolve();
+      if (code !== 0 && fs.readdirSync(outDir).length === 0) reject(new Error(errTail || 'فشل استخراج الفريمات'));
+      else resolve();
+    });
+  });
+
+  const files = fs
+    .readdirSync(outDir)
+    .filter((f) => f.endsWith('.jpg'))
+    .sort();
+  return files.map((f, idx) => ({
+    sec: idx * 2,
+    filePath: path.join(outDir, f)
+  }));
 }
 
 /**
@@ -1083,148 +1178,77 @@ async function scanAndExportSingleFile(
 
   file.status = 'scanning';
   file.percent = 5;
-  file.stageText = 'المرحلة 1: مسح سريع للمشاهد...';
-  activeJob.currentStage = `${file.fileName} — المرحلة 1: مسح سريع للمشاهد...`;
+  file.stageText = 'المرحلة 1: استخراج فريم كل ثانيتين من الفيلم بالكامل...';
+  activeJob.currentStage = `${file.fileName} — استخراج فريم كل ثانيتين...`;
   updateOverall();
 
   const totalDur = await probeDurationQuick(file.filePath);
   if (jobCancelRequested) return;
 
-  const sampleIntervalSec = 3;
-  const w = 160;
-  const h = 90;
-  const frameBytes = w * h * 3;
-  const coarseScore =
-    aiStatus.activeEngine !== 'builtin_fine'
-      ? sensitivity === 'strict'
-        ? 36
-        : sensitivity === 'low'
-        ? 50
-        : 42
-      : sensitivity === 'strict'
-      ? 46
-      : sensitivity === 'low'
-      ? 64
-      : 54;
-
-  const flaggedCoarse: { sec: number; score: number }[] = [];
-
-  await new Promise<void>((resolve, reject) => {
-    const proc = trackProc(
-      spawn(
-        FFMPEG_BIN,
-        [
-          '-hide_banner',
-          '-loglevel',
-          'error',
-          '-skip_frame',
-          'nokey',
-          '-i',
-          file.filePath,
-          '-an',
-          '-sn',
-          '-dn',
-          '-vf',
-          `fps=1/${sampleIntervalSec},scale=${w}:${h},format=rgb24`,
-          '-f',
-          'rawvideo',
-          'pipe:1'
-        ],
-        { stdio: ['ignore', 'pipe', 'pipe'] }
-      )
-    );
-    let leftover: Buffer = Buffer.alloc(0);
-    let frameIndex = 0;
-    let errMsg = '';
-    proc.stdout?.on('data', (chunk: Buffer) => {
-      if (jobCancelRequested) return;
-      leftover = leftover.length > 0 ? Buffer.concat([leftover, chunk]) : chunk;
-      while (leftover.length >= frameBytes) {
-        const frame = leftover.subarray(0, frameBytes);
-        leftover = leftover.subarray(frameBytes);
-        const res = scoreFrameRgb(frame, w, h);
-        const sec = frameIndex * sampleIntervalSec;
-        if (res.score >= coarseScore) flaggedCoarse.push({ sec, score: res.score });
-        frameIndex++;
-        if (totalDur > 0 && frameIndex % 15 === 0) {
-          file.percent = Math.min(48, Math.max(5, Math.round((sec / totalDur) * 45) + 5));
-          updateOverall();
-        }
-      }
-    });
-    proc.stderr?.on('data', (c: Buffer) => {
-      errMsg += c.toString();
-    });
-    proc.on('error', (e) => reject(e));
-    proc.on('close', (code) => {
-      if (jobCancelRequested) return resolve();
-      if (code !== 0 && frameIndex === 0) reject(new Error(errMsg.slice(0, 180) || 'فشل قراءة الفيديو'));
-      else resolve();
-    });
-  });
-
-  if (jobCancelRequested) return;
-
-  // Build coarse windows
-  const suspectWindows: { startSec: number; endSec: number; peak: number }[] = [];
-  let cluster: { sec: number; score: number }[] = [];
-  const flushCoarse = () => {
-    if (cluster.length >= 2) {
-      suspectWindows.push({
-        startSec: Math.max(0, cluster[0].sec - 3),
-        endSec: cluster[cluster.length - 1].sec + sampleIntervalSec + 3,
-        peak: Math.max(...cluster.map((c) => c.score))
-      });
-    }
-    cluster = [];
-  };
-  for (const item of flaggedCoarse) {
-    const prev = cluster[cluster.length - 1];
-    if (!prev || item.sec - prev.sec <= sampleIntervalSec * 2) cluster.push(item);
-    else {
-      flushCoarse();
-      cluster.push(item);
-    }
-  }
-  flushCoarse();
-  const topWindows = suspectWindows.sort((a, b) => b.peak - a.peak).slice(0, 15).sort((a, b) => a.startSec - b.startSec);
-
-  // Stage 2: AI verification (2s steps)
-  file.status = 'ai_checking';
-  file.percent = 52;
-  file.stageText = `المرحلة 2: تدقيق الذكاء الاصطناعي (${topWindows.length} نافذة)...`;
-  activeJob.currentStage = `${file.fileName} — تدقيق AI (${topWindows.length} نافذة)...`;
-  updateOverall();
-
   const exactHits: { sec: number; score: number; label: string }[] = [];
-  for (let wi = 0; wi < topWindows.length; wi++) {
-    if (jobCancelRequested) return;
-    const win = topWindows[wi];
-    const dur = Math.min(45, Math.max(4, win.endSec - win.startSec));
-    const workDir = path.join(TEMP_DIR, `job_ai_${Date.now()}_${wi}`);
-    try {
-      if (aiStatus.nudenetAvailable && aiStatus.pythonCmd && geminiKey) {
-        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
-        const [nudeHits, gemHits] = await Promise.all([
-          classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity),
-          classifyFramesWithGemini(geminiKey, frames)
-        ]);
-        exactHits.push(...nudeHits, ...gemHits);
-      } else if (aiStatus.activeEngine === 'nudenet' && aiStatus.pythonCmd) {
-        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
-        exactHits.push(...(await classifyFramesWithNudeNet(aiStatus.pythonCmd, frames, sensitivity)));
-      } else if (aiStatus.activeEngine === 'gemini' && geminiKey) {
-        const frames = await extractWindowFramesJpeg(file.filePath, win.startSec, dur, workDir);
-        exactHits.push(...(await classifyFramesWithGemini(geminiKey, frames)));
-      } else {
-        const fineMin = sensitivity === 'strict' ? 48 : sensitivity === 'low' ? 66 : 56;
-        exactHits.push(...(await refineWindowFineBuiltin(file.filePath, win.startSec, dur, fineMin)));
+  const fullWorkDir = path.join(TEMP_DIR, `full_ai_${Date.now()}_${Math.floor(Math.random() * 9999)}`);
+
+  try {
+    if (aiStatus.nudenetAvailable || geminiKey) {
+      // DIRECT FULL-MOVIE AI SCAN (ZERO missed dark/night scenes — checks EVERY 2 seconds of the entire movie!)
+      const allFrames = await extractFullMovieFramesEvery2Sec(file.filePath, fullWorkDir, totalDur, (pct) => {
+        file.percent = Math.min(35, 5 + Math.round(pct * 0.3));
+        updateOverall();
+      });
+      if (jobCancelRequested) return;
+
+      // 2A) Direct Local NudeNet v3 ONNX on 100% of frames
+      if (aiStatus.nudenetAvailable && aiStatus.pythonCmd) {
+        file.status = 'ai_checking';
+        file.percent = 36;
+        file.stageText = `المرحلة 2: فحص مباشر بـ NudeNet AI لـ ${allFrames.length} فريم (كل ثانيتين)...`;
+        activeJob.currentStage = `${file.fileName} — NudeNet AI (${allFrames.length} فريم)...`;
+        updateOverall();
+
+        const nudeHits = await classifyFramesWithNudeNet(
+          aiStatus.pythonCmd,
+          allFrames,
+          sensitivity,
+          (done, tot) => {
+            const maxPct = geminiKey ? 68 : 85;
+            file.percent = Math.min(maxPct, 36 + Math.round((done / Math.max(1, tot)) * (maxPct - 36)));
+            file.stageText = `NudeNet AI: تم فحص ${done} / ${tot} فريم...`;
+            updateOverall();
+          }
+        );
+        exactHits.push(...nudeHits);
       }
-    } finally {
-      fs.rmSync(workDir, { recursive: true, force: true });
+      if (jobCancelRequested) return;
+
+      // 2B) Gemini 2.0 Flash Vision (BLOCK_NONE) for kissing + explicit verification
+      if (geminiKey && allFrames.length > 0) {
+        // Sample every 2nd frame (every 4s, max 320 frames) for ultra-fast kissing + explicit detection
+        const step = Math.max(2, Math.ceil(allFrames.length / 320));
+        const geminiSample = allFrames.filter((_f, idx) => idx % step === 0);
+        file.status = 'ai_checking';
+        file.stageText = `Gemini Vision AI: فحص القبلات والمشاهد (${geminiSample.length} فريم)...`;
+        activeJob.currentStage = `${file.fileName} — Gemini Vision AI (${geminiSample.length} فريم)...`;
+        updateOverall();
+
+        const gemHits = await classifyFramesWithGemini(geminiKey, geminiSample);
+        exactHits.push(...gemHits);
+        file.percent = 85;
+        updateOverall();
+      }
+    } else {
+      // Built-in fallback if neither NudeNet nor Gemini is configured
+      const hits = await refineWindowFineBuiltin(
+        file.filePath,
+        0,
+        Math.max(60, totalDur || 3600),
+        sensitivity === 'strict' ? 42 : sensitivity === 'low' ? 60 : 50
+      );
+      exactHits.push(...hits);
+      file.percent = 85;
+      updateOverall();
     }
-    file.percent = Math.min(84, 52 + Math.round(((wi + 1) / Math.max(1, topWindows.length)) * 32));
-    updateOverall();
+  } finally {
+    fs.rmSync(fullWorkDir, { recursive: true, force: true });
   }
 
   if (jobCancelRequested) return;
