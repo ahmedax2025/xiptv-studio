@@ -335,6 +335,12 @@ export const api = {
       body: JSON.stringify(body)
     }),
   stopFolderFilterJob: () => request<{ ok: boolean; job: any }>('/api/content-filter/job/stop', { method: 'POST' }),
+  clearFolderFilterJob: () => request<{ ok: boolean; job: any }>('/api/content-filter/job/clear', { method: 'POST' }),
+  clearFilterOutputFolder: (outputDir: string) =>
+    request<{ ok: boolean; deletedCount: number }>('/api/content-filter/clear-output', {
+      method: 'POST',
+      body: JSON.stringify({ outputDir })
+    }),
   getFolderFilterJobStatus: () => request<{ ok: boolean; job: any; ai: any }>('/api/content-filter/job/status'),
   testGeminiKey: (geminiApiKey?: string) =>
     request<{ ok: boolean; model: string; message: string }>('/api/content-filter/test-gemini', {

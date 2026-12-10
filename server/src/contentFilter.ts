@@ -1696,6 +1696,42 @@ export function getFolderFilterJobStatus(): FolderFilterJobState {
   return activeJob;
 }
 
+export function resetFolderFilterJobState(): FolderFilterJobState {
+  if (activeJob.running) throw new Error('أوقف الفلترة أولاً قبل مسح القائمة');
+  activeJob = {
+    running: false,
+    stoppedByUser: false,
+    inputDir: '',
+    outputDir: '',
+    sensitivity: 'medium',
+    aiLabel: '',
+    totalFiles: 0,
+    completedFiles: 0,
+    overallPercent: 0,
+    currentFileName: '',
+    currentStage: '',
+    startedAt: 0,
+    files: []
+  };
+  return activeJob;
+}
+
+export function clearOutputFolderFiles(outputDir: string): { deletedCount: number } {
+  if (!outputDir || !fs.existsSync(outputDir)) return { deletedCount: 0 };
+  let deletedCount = 0;
+  for (const e of fs.readdirSync(outputDir, { withFileTypes: true })) {
+    if (!e.isFile()) continue;
+    if (!VIDEO_EXTS.has(path.extname(e.name).toLowerCase())) continue;
+    try {
+      fs.unlinkSync(path.join(outputDir, e.name));
+      deletedCount++;
+    } catch {
+      // ignore locked file
+    }
+  }
+  return { deletedCount };
+}
+
 export function stopFolderFilterJob(): FolderFilterJobState {
   jobCancelRequested = true;
   activeJob.stoppedByUser = true;

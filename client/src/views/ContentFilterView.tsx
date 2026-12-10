@@ -157,10 +157,10 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
     setPickerTarget(null);
     if (target === 'input') {
       setInputDir(chosen);
-      if (!outputDir) {
-        const sep = chosen.includes('\\') ? '\\' : '/';
-        setOutputDir(`${chosen.replace(/[\\/]+$/, '')}${sep}CLEAN_OUTPUT`);
-      }
+      const sep = chosen.includes('\\') ? '\\' : '/';
+      setOutputDir(`${chosen.replace(/[\\/]+$/, '')}${sep}CLEAN_OUTPUT`);
+      setJob(null);
+      api.clearFolderFilterJob().catch(() => {});
       await loadFolderVideos(chosen);
     } else {
       setOutputDir(chosen);
@@ -456,6 +456,42 @@ export const ContentFilterView: React.FC<Props> = ({ onToast }) => {
               >
                 <RefreshCw className="h-3.5 w-3.5" />
                 تحديث ملفات المجلد ({folderVideos.length})
+              </button>
+            )}
+            {!job?.running && (inputDir || (job && job.files.length > 0)) && (
+              <button
+                onClick={async () => {
+                  try {
+                    await api.clearFolderFilterJob();
+                  } catch {
+                    // ignore
+                  }
+                  setInputDir('');
+                  setOutputDir('');
+                  setFolderVideos([]);
+                  setSelectedPaths({});
+                  setJob(null);
+                  onToast('تم عمل Clear للمجلد والقائمة — جاهز لاختيار مجلد جديد!');
+                }}
+                className="rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-2.5 text-xs font-bold text-amber-300"
+              >
+                🧹 Clear المجلد
+              </button>
+            )}
+            {!job?.running && outputDir && (
+              <button
+                onClick={async () => {
+                  if (!window.confirm(`هل تريد حذف جميع الفيديوهات داخل مجلد الخرج:\n${outputDir} ؟`)) return;
+                  try {
+                    const r = await api.clearFilterOutputFolder(outputDir);
+                    onToast(`تم تفريغ مجلد OUTPUT وحذف ${r.deletedCount} فيديو!`);
+                  } catch (e) {
+                    onToast((e as Error).message, 'err');
+                  }
+                }}
+                className="rounded-xl bg-red-950/60 hover:bg-red-900/60 border border-red-500/40 px-3 py-2.5 text-xs font-bold text-red-300"
+              >
+                🗑️ تفريغ OUTPUT
               </button>
             )}
           </div>

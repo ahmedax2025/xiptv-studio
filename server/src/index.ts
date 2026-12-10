@@ -12,6 +12,7 @@ import { analyzeAutoSync } from './autoSync.js';
 import { createCinemaRouter } from './cinemaRoutes.js';
 import {
   clearMediaFilter,
+  clearOutputFolderFiles,
   detectAiEngineStatus,
   ensureContentFilterTable,
   exportCleanMovieCopy,
@@ -20,6 +21,7 @@ import {
   listMediaWithFilters,
   parseManualTimestamps,
   resetAiEngineCache,
+  resetFolderFilterJobState,
   saveMediaFilterRanges,
   scanMediaFast,
   setGeminiFilterApiKey,
@@ -1762,6 +1764,26 @@ app.post('/api/content-filter/job/stop', requireRole('admin', 'operator'), (_req
 
 app.get('/api/content-filter/job/status', requireRole('admin', 'operator'), (_req, res) => {
   res.json({ ok: true, job: getFolderFilterJobStatus(), ai: detectAiEngineStatus() });
+});
+
+app.post('/api/content-filter/job/clear', requireRole('admin', 'operator'), (_req, res) => {
+  try {
+    res.json({ ok: true, job: resetFolderFilterJobState() });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
+});
+
+app.post('/api/content-filter/clear-output', requireRole('admin', 'operator'), (req, res) => {
+  try {
+    const dir = String(req.body?.outputDir || '').trim();
+    if (!dir) return res.status(400).json({ error: 'حدد مجلد OUTPUT أولاً' });
+    const result = clearOutputFolderFiles(dir);
+    logAudit(req.auth!.username, 'CLEAR_FILTER_OUTPUT', dir, `deleted=${result.deletedCount}`, req.ip || '');
+    res.json({ ok: true, ...result });
+  } catch (err) {
+    res.status(400).json({ error: (err as Error).message });
+  }
 });
 
 // Local / Desktop / Drives Visual Folder Browser (works on Windows RDP & Ubuntu!)
