@@ -862,7 +862,7 @@ async function classifyFramesWithGroq(
   let framesChecked = 0;
   let lastError = '';
   const groqModels = cachedGroqModels.length > 0 ? cachedGroqModels : await discoverGroqModels(groqPool[0]);
-  const model = groqModels[0] || 'meta-llama/llama-4-scout-17b-16e-instruct';
+  let groqModelIdx = 0;
 
   for (let i = 0; i < frames.length; i += 5) {
     if (jobCancelRequested) break;
@@ -871,7 +871,7 @@ async function classifyFramesWithGroq(
       {
         type: 'text',
         text:
-          'You are a strict Arabic Family-TV cinema censor verifying candidate frames. Each image has [TIMESTAMP=Xs] right before it. Return ONLY a JSON array of timestamps that clearly show: (1) Intimate/sensual scenes (lip/neck kissing or naked/semi-naked couple in bed -> "intimate_bed" or "kissing"), (2) Sexual acts ("sexual_act"), (3) Full nudity ("full_nudity"). Ignore normal clothed dialogue/action. Example: [{"sec": 434, "score": 95, "label": "intimate_bed"}] or [].'
+          'You are a strict Arabic Family-TV cinema censor verifying candidate frames. Each image has [TIMESTAMP=Xs] right before it. Return ONLY a JSON array of timestamps that clearly show: (1) ACTUAL lip-to-lip kissing ("kissing"), (2) ACTUAL sexual act / explicit bed sex ("sexual_act"), (3) ACTUAL full nudity ("full_nudity"). Ignore normal clothed dialogue/close-up talking/bare neck. Example: [{"sec": 434, "score": 95, "label": "kissing"}] or [].'
       }
     ];
     for (const f of batch) {
@@ -884,42 +884,54 @@ async function classifyFramesWithGroq(
       }
     }
 
-    try {
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${groqPool[(groqKeyCursor++) % groqPool.length]}`
-        },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content }],
-          temperature: 0,
-          max_tokens: 300
-        }),
-        signal: AbortSignal.timeout(20000)
-      });
-      if (resp.ok) {
-        const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const raw = json.choices?.[0]?.message?.content || '[]';
-        const match = raw.match(/\[[\s\S]*\]/);
-        if (match) {
-          const parsed = JSON.parse(match[0]) as { sec: number; score: number; label: string }[];
-          const validSecs = new Set(batch.map((b) => b.sec));
-          for (const p of parsed) {
-            if (typeof p.sec === 'number' && validSecs.has(Math.round(p.sec))) {
-              hits.push({ sec: Math.round(p.sec), score: p.score || 92, label: p.label || 'intimate_bed' });
+    let ok = false;
+    for (let attempt = 0; attempt < Math.max(2, groqModels.length) && !ok; attempt++) {
+      const model = groqModels[groqModelIdx % groqModels.length];
+      try {
+        const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${groqPool[(groqKeyCursor++) % groqPool.length]}`
+          },
+          body: JSON.stringify({
+            model,
+            messages: [{ role: 'user', content }],
+            temperature: 0,
+            max_tokens: 300
+          }),
+          signal: AbortSignal.timeout(20000)
+        });
+        if (resp.ok) {
+          const json = (await resp.json()) as { choices?: Array<{ message?: { content?: string } }> };
+          const raw = json.choices?.[0]?.message?.content || '[]';
+          const match = raw.match(/\[[\s\S]*\]/);
+          if (match) {
+            const parsed = JSON.parse(match[0]) as { sec: number; score: number; label: string }[];
+            const validSecs = new Set(batch.map((b) => b.sec));
+            for (const p of parsed) {
+              if (typeof p.sec === 'number' && validSecs.has(Math.round(p.sec))) {
+                hits.push({ sec: Math.round(p.sec), score: p.score || 92, label: p.label || 'intimate_bed' });
+              }
             }
           }
+          framesChecked += batch.length;
+          ok = true;
+        } else {
+          const errTxt = await resp.text().catch(() => '');
+          lastError = `${model} (${resp.status}): ${errTxt.slice(0, 90)}`;
+          if (resp.status === 400 || resp.status === 404) {
+            groqModelIdx++;
+          } else if (resp.status === 429) {
+            await new Promise((r) => setTimeout(r, 2000));
+          } else {
+            break;
+          }
         }
-        framesChecked += batch.length;
-      } else {
-        const errTxt = await resp.text().catch(() => '');
-        lastError = `HTTP ${resp.status}: ${errTxt.slice(0, 100)}`;
-        if (resp.status === 429) await new Promise((r) => setTimeout(r, 2000));
+      } catch (e) {
+        lastError = (e as Error).message;
+        break;
       }
-    } catch (e) {
-      lastError = (e as Error).message;
     }
     if (onProgress) onProgress(Math.min(frames.length, i + batch.length), frames.length);
   }
