@@ -779,10 +779,9 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
         };
         return score(b) - score(a);
       });
-      const visionOnly = ranked.filter((s) => /scout|maverick|llama-4|vision|vl|pixtral|multimodal/i.test(s));
-      const picked = visionOnly.length > 0 ? visionOnly : ranked;
-      if (picked.length > 0) {
-        cachedGroqModels = picked.slice(0, 6);
+      const visionOnly = ranked.filter((s) => /scout|maverick|llama-4|vision|vl|pixtral|multimodal|llava/i.test(s));
+      if (visionOnly.length > 0) {
+        cachedGroqModels = visionOnly.slice(0, 6);
         return cachedGroqModels;
       }
     }
@@ -791,11 +790,14 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
   }
   return cachedGroqModels.length > 0
     ? cachedGroqModels
-    : ['meta-llama/llama-4-scout-17b-16e-instruct', 'llama-3.2-11b-vision-preview'];
+    : ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
 }
 
+const TINY_PNG_B64 =
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+
 /**
- * Live Groq Vision API Key Test (auto-discovers live Groq Vision models!)
+ * Live Groq Vision API Key Test (sends a real 1x1 image so ONLY true Vision models pass — never text-only models!)
  */
 export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: boolean; model: string; message: string }> {
   const pool = parseKeyPool(overrideKey || getSetting('groq_api_key', '') || process.env.GROQ_API_KEY || '');
@@ -814,7 +816,15 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
         },
         body: JSON.stringify({
           model,
-          messages: [{ role: 'user', content: 'Reply with ONLY OK' }],
+          messages: [
+            {
+              role: 'user',
+              content: [
+                { type: 'text', text: 'Reply OK' },
+                { type: 'image_url', image_url: { url: `data:image/png;base64,${TINY_PNG_B64}` } }
+              ]
+            }
+          ],
           max_tokens: 5,
           temperature: 0
         }),
@@ -833,7 +843,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
       return { ok: false, model, message: `❌ تعذر الاتصال بـ Groq: ${(e as Error).message}` };
     }
   }
-  return { ok: false, model: '', message: `❌ فشل اختبار Groq: ${lastErr}` };
+  return { ok: false, model: '', message: `❌ لا يوجد موديل Vision متاح على حساب Groq حالياً: ${lastErr}` };
 }
 
 /**
