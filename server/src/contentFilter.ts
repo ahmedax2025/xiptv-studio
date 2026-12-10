@@ -1064,10 +1064,10 @@ async function classifyFramesWithGemini(
   const models = cachedGeminiModels.length > 0 ? cachedGeminiModels : await discoverGeminiModels(keyPool[0]);
   let activeModelIdx = 0;
 
-  // Build 24-frame batches; scale concurrency with number of keys in pool (up to 4 parallel workers!)
+  // 60 frames per request (like before -> minimal API calls & near-zero 429!) WITH [TIMESTAMP=Xs] above every image!
   const batches: { sec: number; filePath: string }[][] = [];
-  for (let i = 0; i < frames.length; i += 24) {
-    batches.push(frames.slice(i, i + 24));
+  for (let i = 0; i < frames.length; i += 60) {
+    batches.push(frames.slice(i, i + 60));
   }
 
   let completedFrames = 0;
