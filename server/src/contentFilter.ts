@@ -864,9 +864,9 @@ async function classifyFramesWithGroq(
   const groqModels = cachedGroqModels.length > 0 ? cachedGroqModels : await discoverGroqModels(groqPool[0]);
   let groqModelIdx = 0;
 
-  for (let i = 0; i < frames.length; i += 5) {
+  for (let i = 0; i < frames.length; i += 3) {
     if (jobCancelRequested) break;
-    const batch = frames.slice(i, i + 5);
+    const batch = frames.slice(i, i + 3);
     const content: Record<string, unknown>[] = [
       {
         type: 'text',
