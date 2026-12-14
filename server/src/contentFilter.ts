@@ -768,18 +768,19 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
         .map((m) => String(m.id))
         .filter((id) => !id.includes('whisper') && !id.includes('tts') && !id.includes('guard'));
 
-      // Prefer Vision/Multimodal models (llama-4 / vision / scout / maverick / qwen-vl / pixtral)
+      // Prefer Vision/Multimodal models (qwen3.8 / scout / vision / vl / llama-4 / pixtral)
       const ranked = all.sort((a, b) => {
         const score = (s: string) => {
           const l = s.toLowerCase();
+          if (l.includes('qwen3.8') || l.includes('qwen') && l.includes('vl')) return 110;
           if (l.includes('scout') || l.includes('vision') || l.includes('vl')) return 100;
-          if (l.includes('llama-4') || l.includes('maverick')) return 95;
-          if (l.includes('pixtral') || l.includes('multimodal')) return 90;
+          if (l.includes('llama-4') || l.includes('maverick')) return 90;
+          if (l.includes('qwen') || l.includes('pixtral') || l.includes('multimodal')) return 85;
           return 10;
         };
         return score(b) - score(a);
       });
-      const visionOnly = ranked.filter((s) => /scout|maverick|llama-4|vision|vl|pixtral|multimodal|llava/i.test(s));
+      const visionOnly = ranked.filter((s) => /qwen3\.8|qwen.*vl|scout|maverick|llama-4|vision|vl|pixtral|multimodal|llava/i.test(s));
       if (visionOnly.length > 0) {
         cachedGroqModels = visionOnly.slice(0, 6);
         return cachedGroqModels;
@@ -788,9 +789,10 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
   } catch {
     // fallback below
   }
-  return cachedGroqModels.length > 0
-    ? cachedGroqModels
-    : ['meta-llama/llama-4-scout-17b-16e-instruct', 'meta-llama/llama-4-maverick-17b-128e-instruct'];
+  const savedGroqModel = getSetting('groq_vision_model', '').trim();
+  const defaults = ['qwen/qwen3.8-27b', 'meta-llama/llama-4-scout-17b-16e-instruct'];
+  if (savedGroqModel && !defaults.includes(savedGroqModel)) defaults.unshift(savedGroqModel);
+  return cachedGroqModels.length > 0 ? cachedGroqModels : defaults;
 }
 
 const TINY_PNG_B64 =
@@ -832,6 +834,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
       });
       if (resp.ok) {
         cachedGroqModels = [model, ...models.filter((m) => m !== model)];
+        setSetting('groq_vision_model', model);
         return { ok: true, model, message: `✅ مفتاح Groq Vision شغّال 100% على ${model}!` };
       }
       const txt = await resp.text().catch(() => '');
