@@ -807,7 +807,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
   const apiKey = pool[0];
 
   const models = await discoverGroqModels(apiKey);
-  let lastErr = '';
+  const errs: string[] = [];
   for (const model of models) {
     try {
       const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -838,7 +838,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
         return { ok: true, model, message: `✅ مفتاح Groq Vision شغّال 100% على ${model}!` };
       }
       const txt = await resp.text().catch(() => '');
-      lastErr = `${model} (${resp.status}): ${txt.slice(0, 120)}`;
+      errs.push(`${model}(${resp.status}): ${txt.slice(0, 70)}`);
       if (resp.status === 401 || resp.status === 403) {
         return { ok: false, model, message: `❌ مفتاح Groq غير صالح (${resp.status})` };
       }
@@ -846,7 +846,7 @@ export async function testGroqApiKeyLive(overrideKey?: string): Promise<{ ok: bo
       return { ok: false, model, message: `❌ تعذر الاتصال بـ Groq: ${(e as Error).message}` };
     }
   }
-  return { ok: false, model: '', message: `❌ لا يوجد موديل Vision متاح على حساب Groq حالياً: ${lastErr}` };
+  return { ok: false, model: '', message: `❌ فشل Groq Vision: ${errs.join(' | ')}` };
 }
 
 /**
