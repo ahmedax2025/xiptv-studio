@@ -796,7 +796,7 @@ async function discoverGroqModels(apiKey: string): Promise<string[]> {
 }
 
 const TINY_PNG_B64 =
-  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=';
+  'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAIAAAD8GO2jAAAAGUlEQVR4nO3BMQEAAADCoPVP7WENoAAAAG4MIAABt9NlCQAAAABJRU5ErkJggg==';
 
 /**
  * Live Groq Vision API Key Test (sends a real 1x1 image so ONLY true Vision models pass — never text-only models!)
