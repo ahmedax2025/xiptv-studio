@@ -1095,8 +1095,8 @@ class ChannelRunner {
     if (isVideoCopy && delayMs < 0) args.push('-itsoffset', delaySec.toFixed(3));
     args.push('-i', channel.ts_video_url.trim());
 
-    // Input 1: Arabic Commentary / Radio Audio Stream (Large 4096 thread_queue_size prevents audio buffer starvation!)
-    args.push('-thread_queue_size', '4096');
+    // Input 1: Arabic Commentary / Radio Audio Stream — pass -vn BEFORE -i so FFmpeg NEVER decodes/buffers the Arabic channel's video during live broadcast (Auto-Sync OCR still grabs frames separately!)
+    args.push('-thread_queue_size', '4096', '-vn');
     if (isAudioRemote) {
       args.push(
         '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
