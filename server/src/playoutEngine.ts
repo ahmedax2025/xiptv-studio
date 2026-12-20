@@ -2,7 +2,8 @@ import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
-import { getChannelById, getChannelSchedule, getMediaById, listChannels } from './db.js';
+import { db, getChannelById, getChannelSchedule, getMediaById, listChannels } from './db.js';
+import { analyzeAutoSync } from './autoSync.js';
 import {
   formatShowtime,
   parseCinemaCycle,
@@ -42,6 +43,7 @@ class ChannelRunner {
   public state: ChannelRuntimeState;
   private process: ChildProcess | null = null;
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  private bgAutoSyncRunning = false;
   private stopped = false;
   private manualOverride = false;
   private segmentInitialized = false;
@@ -95,7 +97,7 @@ class ChannelRunner {
     this.state.viewers = this.activeViewers.size;
   }
 
-  public start(): void {
+  public start(skipBgAutoSync = false): void {
     const channel = getChannelById(this.channelId);
     if (!channel) return;
 
@@ -127,10 +129,63 @@ class ChannelRunner {
 
     if (channel.mode === 'timeshift_mux') {
       this.runTimeShiftMux(channel, hlsChannelDir);
+      if (!skipBgAutoSync && channel.ts_video_url.trim() && channel.ts_audio_url.trim()) {
+        this.triggerBackgroundAutoSync(channel);
+      }
     } else {
       this.state.currentIndex = 0;
       this.runPlayoutNext(hlsChannelDir, 0);
     }
+  }
+
+  private triggerBackgroundAutoSync(channel: Channel): void {
+    if (this.bgAutoSyncRunning) return;
+    this.bgAutoSyncRunning = true;
+    const videoUrl = channel.ts_video_url.trim();
+    const audioUrl = channel.ts_audio_url.trim();
+    this.manager.log(this.channelId, 'info', '🎯 جاري مطابقة الصورتين وضبط التزامن تلقائياً في الخلفية...');
+
+    analyzeAutoSync(videoUrl, audioUrl, 'auto')
+      .then((res) => {
+        if (this.stopped) return;
+        if (!res.success || res.calculatedDelayMs === null) {
+          this.manager.log(
+            this.channelId,
+            'warn',
+            `⚠️ الضبط التلقائي في الخلفية لم يقرأ ساعة الماتش حالياً — مستمر على الإعداد الحالي (${channel.ts_audio_delay_ms}ms).`
+          );
+          return;
+        }
+        const fresh = getChannelById(this.channelId);
+        if (!fresh || this.stopped) return;
+        const clamped = Math.max(-30000, Math.min(30000, Math.round(res.calculatedDelayMs)));
+        const cur = Math.round(fresh.ts_audio_delay_ms || 0);
+        if (Math.abs(clamped - cur) >= 800) {
+          db.prepare('UPDATE channels SET ts_audio_delay_ms = ?, updated_at = ? WHERE id = ?').run(
+            clamped,
+            new Date().toISOString(),
+            this.channelId
+          );
+          this.manager.log(
+            this.channelId,
+            'info',
+            `✅ ضبط تلقائي في الخلفية: تم مطابقة الصورتين (${res.methodUsed.toUpperCase()}) وتحديث التزامن تلقائياً إلى ${clamped >= 0 ? '+' : ''}${clamped}ms!`
+          );
+          this.start(true);
+        } else {
+          this.manager.log(
+            this.channelId,
+            'info',
+            `✅ ضبط تلقائي في الخلفية: الصوت والصورة متطابقان بالفعل (${cur >= 0 ? '+' : ''}${cur}ms).`
+          );
+        }
+      })
+      .catch(() => {
+        // non-fatal
+      })
+      .finally(() => {
+        this.bgAutoSyncRunning = false;
+      });
   }
 
   public stop(): void {
