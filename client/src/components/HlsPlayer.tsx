@@ -56,9 +56,11 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
         hls.on(Hls.Events.MANIFEST_PARSED, (_ev, data) => {
           const parsedLevels = (data.levels || []).map((lv, idx) => {
             const urlName = String(lv.url?.[0] || '');
-            const isSource = urlName.includes('vsource_') || lv.height >= 1080;
+            const isSource = urlName.includes('vsource_');
             const label = isSource
-              ? `الأصلية (${lv.height ? `${lv.height}p` : 'Source'})`
+              ? `الأصلية (${lv.height >= 2160 ? '4K 2160p' : lv.height ? `${lv.height}p` : 'Source'})`
+              : lv.height >= 2160
+              ? '4K 2160p'
               : lv.height
               ? `${lv.height}p`
               : `Track ${idx + 1}`;

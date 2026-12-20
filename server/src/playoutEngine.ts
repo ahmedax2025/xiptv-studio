@@ -519,6 +519,7 @@ class ChannelRunner {
 
   private getVideoEncoderArgs(channel: Channel): string[] {
     const bitrate = channel.video_bitrate || '2800k';
+    const isCrf18 = bitrate === 'crf18';
     const gop = String((channel.fps || 25) * 2);
     const bufsize = `${Math.max(parseInt(bitrate, 10) * 2 || 4000, 2000)}k`;
     const isH265 = channel.video_codec === 'h265';
@@ -537,26 +538,45 @@ class ChannelRunner {
 
     switch (effectiveHw) {
       case 'nvenc':
-        return [
-          '-c:v',
-          isH265 ? 'hevc_nvenc' : 'h264_nvenc',
-          '-preset',
-          'p4',
-          '-b:v',
-          bitrate,
-          '-maxrate',
-          bitrate,
-          '-bufsize',
-          bufsize,
-          '-g',
-          gop
-        ];
+        return isCrf18
+          ? [
+              '-c:v',
+              isH265 ? 'hevc_nvenc' : 'h264_nvenc',
+              '-preset',
+              'p4',
+              '-rc',
+              'vbr',
+              '-cq',
+              '19',
+              '-b:v',
+              '18000k',
+              '-maxrate',
+              '28000k',
+              '-bufsize',
+              '56000k',
+              '-g',
+              gop
+            ]
+          : [
+              '-c:v',
+              isH265 ? 'hevc_nvenc' : 'h264_nvenc',
+              '-preset',
+              'p4',
+              '-b:v',
+              bitrate,
+              '-maxrate',
+              bitrate,
+              '-bufsize',
+              bufsize,
+              '-g',
+              gop
+            ];
       case 'qsv':
-        return ['-c:v', isH265 ? 'hevc_qsv' : 'h264_qsv', '-b:v', bitrate, '-g', gop];
+        return ['-c:v', isH265 ? 'hevc_qsv' : 'h264_qsv', '-b:v', isCrf18 ? '18000k' : bitrate, '-g', gop];
       case 'amf':
-        return ['-c:v', isH265 ? 'hevc_amf' : 'h264_amf', '-b:v', bitrate, '-g', gop];
+        return ['-c:v', isH265 ? 'hevc_amf' : 'h264_amf', '-b:v', isCrf18 ? '18000k' : bitrate, '-g', gop];
       case 'vaapi':
-        return ['-c:v', isH265 ? 'hevc_vaapi' : 'h264_vaapi', '-b:v', bitrate, '-g', gop];
+        return ['-c:v', isH265 ? 'hevc_vaapi' : 'h264_vaapi', '-b:v', isCrf18 ? '18000k' : bitrate, '-g', gop];
       case 'cpu_ultrafast':
         return [
           ...threadsArgs,
@@ -568,12 +588,9 @@ class ChannelRunner {
           'zerolatency',
           '-pix_fmt',
           'yuv420p',
-          '-b:v',
-          bitrate,
-          '-maxrate',
-          bitrate,
-          '-bufsize',
-          bufsize,
+          ...(isCrf18
+            ? ['-crf', '18', '-maxrate', '25000k', '-bufsize', '50000k']
+            : ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bufsize]),
           '-g',
           gop,
           '-keyint_min',
@@ -592,12 +609,9 @@ class ChannelRunner {
           'zerolatency',
           '-pix_fmt',
           'yuv420p',
-          '-b:v',
-          bitrate,
-          '-maxrate',
-          bitrate,
-          '-bufsize',
-          bufsize,
+          ...(isCrf18
+            ? ['-crf', '18', '-maxrate', '25000k', '-bufsize', '50000k']
+            : ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bufsize]),
           '-g',
           gop,
           '-keyint_min',
@@ -624,19 +638,28 @@ class ChannelRunner {
   }
 
   private buildVideoFilterGraph(channel: Channel, hasLogo: boolean, logoInputIdx: number): string {
-    const [w, h] = (channel.resolution || '1280x720').split('x').map((v) => parseInt(v, 10) || 720);
+    const isOriginalRes = (channel.resolution || '').toLowerCase() === 'original';
+    const [w, h] = isOriginalRes
+      ? [1920, 1080]
+      : (channel.resolution || '1280x720').split('x').map((v) => parseInt(v, 10) || 720);
     const fps = channel.fps || 25;
 
     const filters: string[] = [];
-    filters.push(
-      `[0:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fps},format=yuv420p[base]`
-    );
+    if (isOriginalRes) {
+      // Keep exact source resolution (4K/FHD) and original FPS (50/60fps) with zero downscaling!
+      filters.push(`[0:v]setsar=1,format=yuv420p[base]`);
+    } else {
+      filters.push(
+        `[0:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fps},format=yuv420p[base]`
+      );
+    }
 
     let cur = 'base';
 
     if (hasLogo) {
       const margin = channel.logo_margin ?? 24;
       const scaleW = Math.max(40, Math.min(channel.logo_scale || 140, Math.floor(w * 0.4)));
+      const scaleRatio = Math.max(0.04, Math.min((channel.logo_scale || 140) / 1280, 0.35));
       const opacity = Math.max(0.1, Math.min(channel.logo_opacity ?? 0.9, 1.0));
 
       const anim = channel.logo_animation || 'none';
@@ -644,11 +667,19 @@ class ChannelRunner {
       let spinCenterX = `W-${margin + Math.round(scaleW / 2)}-w/2`;
       let spinY = `${margin}`;
       if (channel.logo_x >= 0 && channel.logo_y >= 0) {
-        const px = Math.max(2, Math.min(w - scaleW - 3, Math.round((channel.logo_x / 100) * w)));
-        const py = Math.max(2, Math.min(h - 36, Math.round((channel.logo_y / 100) * h)));
-        overlayPos = `${px}:${py}`;
-        spinCenterX = `${px + Math.round(scaleW / 2)}-w/2`;
-        spinY = `${py}`;
+        if (isOriginalRes) {
+          const rx = (channel.logo_x / 100).toFixed(4);
+          const ry = (channel.logo_y / 100).toFixed(4);
+          overlayPos = `x='max(2,min(W-w-3,W*${rx}))':y='max(2,min(H-h-3,H*${ry}))'`;
+          spinCenterX = `max(2,min(W-w-3,W*${rx}))`;
+          spinY = `max(2,min(H-h-3,H*${ry}))`;
+        } else {
+          const px = Math.max(2, Math.min(w - scaleW - 3, Math.round((channel.logo_x / 100) * w)));
+          const py = Math.max(2, Math.min(h - 36, Math.round((channel.logo_y / 100) * h)));
+          overlayPos = `${px}:${py}`;
+          spinCenterX = `${px + Math.round(scaleW / 2)}-w/2`;
+          spinY = `${py}`;
+        }
       } else if (channel.logo_position === 'top-left') {
         overlayPos = `${margin}:${margin}`;
         spinCenterX = `${margin + Math.round(scaleW / 2)}-w/2`;
@@ -663,22 +694,32 @@ class ChannelRunner {
         spinY = `H-h-${margin}`;
       }
 
+      let logoSrc = `${logoInputIdx}:v`;
+      if (isOriginalRes) {
+        filters.push(
+          `[${logoInputIdx}:v][${cur}]scale2ref=w='max(40,trunc(main_w*${scaleRatio.toFixed(4)}/2)*2)':h='max(20,trunc(ow/dar/2)*2)'[logo_scaled][${cur}_ref]`
+        );
+        logoSrc = 'logo_scaled';
+        cur = `${cur}_ref`;
+      }
+
+      const scalePrefix = isOriginalRes ? '' : `scale=${scaleW}:-1,`;
       if (anim === 'spin3d') {
         filters.push(
-          `[${logoInputIdx}:v]scale=${scaleW}:-1,format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},scale=w='max(4,trunc(iw*abs(cos(if(lt(mod(t,6),1.2),mod(t,6)*PI/1.2,0)))/2)*2)':h=ih:eval=frame[logo]`
+          `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},scale=w='max(4,trunc(iw*abs(cos(if(lt(mod(t,6),1.2),mod(t,6)*PI/1.2,0)))/2)*2)':h=ih:eval=frame[logo]`
         );
-        overlayPos = `x='${spinCenterX}':y=${spinY}`;
+        overlayPos = `x='${spinCenterX}':y='${spinY}'`;
       } else if (anim === 'rotate') {
         filters.push(
-          `[${logoInputIdx}:v]scale=${scaleW}:-1,format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},rotate=a='if(lt(mod(t,6),1.2),mod(t,6)*2*PI/1.2,0)':c=none:ow=iw:oh=ih[logo]`
+          `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},rotate=a='if(lt(mod(t,6),1.2),mod(t,6)*2*PI/1.2,0)':c=none:ow=iw:oh=ih[logo]`
         );
       } else if (anim === 'sway') {
         filters.push(
-          `[${logoInputIdx}:v]scale=${scaleW}:-1,format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},rotate=a='0.12*sin(2*PI*t/3)':c=none:ow=iw:oh=ih[logo]`
+          `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},rotate=a='0.12*sin(2*PI*t/3)':c=none:ow=iw:oh=ih[logo]`
         );
       } else {
         filters.push(
-          `[${logoInputIdx}:v]scale=${scaleW}:-1,format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)}[logo]`
+          `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)}[logo]`
         );
       }
       const isAnimatedInput = anim !== 'none';
@@ -1100,42 +1141,7 @@ class ChannelRunner {
       path.join(hlsChannelDir, 'index.m3u8')
     ];
 
-    if (channel.abr_enabled === 1) {
-      // 3-Tier Hybrid ABR: Track 0 = Original Source (Stream Copy, 0 CPU!) + Track 1 = 720p + Track 2 = 480p
-      const logoDiskPath = this.resolveLogoDiskPath(channel);
-      const hasLogo = Boolean(logoDiskPath);
-      if (hasLogo && logoDiskPath) {
-        if (/\.(gif|webp|webm|mov)$/i.test(logoDiskPath)) args.push('-stream_loop', '-1', '-i', logoDiskPath);
-        else if ((channel.logo_animation || 'none') !== 'none') args.push('-loop', '1', '-r', String(channel.fps || 25), '-i', logoDiskPath);
-        else args.push('-i', logoDiskPath);
-      }
-      const videoFilter = this.buildVideoFilterGraph(channel, hasLogo, 2);
-      const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=3[a0][a1][a2];[vts]split=2[v1in][v2in];[v1in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v2in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
-      const gop = String((channel.fps || 25) * 2);
-      args.push(
-        '-max_muxing_queue_size', '16384',
-        '-avoid_negative_ts', 'make_zero',
-        '-filter_complex', abrGraph,
-        '-map', '0:v:0', '-map', '[a0]',
-        '-map', '[v720]', '-map', '[a1]',
-        '-map', '[v480]', '-map', '[a2]',
-        '-c:v:0', 'copy',
-        '-c:v:1', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:1', '2200k',
-        '-c:v:2', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:2', '1000k',
-        '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-        '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
-        '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
-        '-master_pl_name', 'index.m3u8',
-        '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:720p v:2,a:2,name:480p',
-        '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
-        path.join(hlsChannelDir, 'v%v_prog.m3u8')
-      );
-      this.manager.log(
-        this.channelId,
-        'info',
-        `📶 Time-Shift ABR (الأصلية Stream Copy + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
-      );
-    } else if (isVideoCopy) {
+    if (isVideoCopy) {
       // ZERO-CPU Video Stream Copy! Keeps 4K/FHD video untouched, only muxes physically synced Arabic audio!
       args.push('-filter_complex', audioFilter);
       args.push('-map', '0:v:0', '-map', '[aout]');
@@ -1147,6 +1153,88 @@ class ChannelRunner {
         'info',
         `⚡ Time-Shift STREAM COPY (Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms بـ adelay` : `تأخير الفيديو -${absDelayMs}ms`})`
       );
+    } else if (channel.abr_enabled === 1) {
+      // 4-Tier ABR: Track 0 = Original 4K/Source (with Logo at CRF 18 if overlay enabled, or Stream Copy if no overlay!) + 1080p + 720p + 480p
+      const logoDiskPath = this.resolveLogoDiskPath(channel);
+      const hasLogo = Boolean(logoDiskPath);
+      if (hasLogo && logoDiskPath) {
+        if (/\.(gif|webp|webm|mov)$/i.test(logoDiskPath)) args.push('-stream_loop', '-1', '-i', logoDiskPath);
+        else if ((channel.logo_animation || 'none') !== 'none') args.push('-loop', '1', '-r', String(channel.fps || 25), '-i', logoDiskPath);
+        else args.push('-i', logoDiskPath);
+      }
+      const hasVisualOverlay =
+        hasLogo ||
+        Boolean(channel.ticker_enabled && channel.ticker_text.trim()) ||
+        Boolean(channel.timer_enabled) ||
+        Boolean(channel.overlay_show_live);
+      // Always keep native source resolution (4K/FHD) before splitting ABR tiers!
+      const abrCh: Channel = { ...channel, resolution: 'original' };
+      const videoFilter = this.buildVideoFilterGraph(abrCh, hasLogo, 2);
+      const gop = String((channel.fps || 25) * 2);
+      const useNvenc = channel.hw_accel === 'nvenc' && isEncoderWorking('h264_nvenc');
+      const vEnc = (idx: number, br: string) =>
+        useNvenc
+          ? [`-c:v:${idx}`, 'h264_nvenc', '-preset', 'p4', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br, `-maxrate:v:${idx}`, br]
+          : [`-c:v:${idx}`, 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br];
+
+      if (hasVisualOverlay) {
+        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=4[a0][a1][a2][a3];[vts]split=4[vsrc][v1in][v2in][v3in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v3in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
+        const srcEnc = useNvenc
+          ? ['-c:v:0', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '19', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', '18000k', '-maxrate:v:0', '28000k', '-bufsize:v:0', '56000k']
+          : ['-c:v:0', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-crf:v:0', '18', '-maxrate:v:0', '25000k', '-bufsize:v:0', '50000k'];
+        args.push(
+          '-max_muxing_queue_size', '16384',
+          '-avoid_negative_ts', 'make_zero',
+          '-filter_complex', abrGraph,
+          '-map', '[vsrc]', '-map', '[a0]',
+          '-map', '[v1080]', '-map', '[a1]',
+          '-map', '[v720]', '-map', '[a2]',
+          '-map', '[v480]', '-map', '[a3]',
+          ...srcEnc,
+          ...vEnc(1, '4500k'),
+          ...vEnc(2, '2200k'),
+          ...vEnc(3, '1000k'),
+          '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
+          '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
+          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+          '-master_pl_name', 'index.m3u8',
+          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p v:3,a:3,name:480p',
+          '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
+          path.join(hlsChannelDir, 'v%v_prog.m3u8')
+        );
+        this.manager.log(
+          this.channelId,
+          'info',
+          `📶 Time-Shift 4-Tier ABR مع اللوجو (الأصلية 4K CRF18 + 1080p + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+        );
+      } else {
+        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=4[a0][a1][a2][a3];[vts]split=3[v1in][v2in][v3in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v3in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
+        args.push(
+          '-max_muxing_queue_size', '16384',
+          '-avoid_negative_ts', 'make_zero',
+          '-filter_complex', abrGraph,
+          '-map', '0:v:0', '-map', '[a0]',
+          '-map', '[v1080]', '-map', '[a1]',
+          '-map', '[v720]', '-map', '[a2]',
+          '-map', '[v480]', '-map', '[a3]',
+          '-c:v:0', 'copy',
+          ...vEnc(1, '4500k'),
+          ...vEnc(2, '2200k'),
+          ...vEnc(3, '1000k'),
+          '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
+          '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
+          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+          '-master_pl_name', 'index.m3u8',
+          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p v:3,a:3,name:480p',
+          '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
+          path.join(hlsChannelDir, 'v%v_prog.m3u8')
+        );
+        this.manager.log(
+          this.channelId,
+          'info',
+          `📶 Time-Shift 4-Tier ABR (الأصلية Stream Copy + 1080p + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+        );
+      }
     } else {
       const logoDiskPath = this.resolveLogoDiskPath(channel);
       const hasLogo = Boolean(logoDiskPath);

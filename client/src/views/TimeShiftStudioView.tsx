@@ -317,6 +317,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                   disabled={streamCopyMode || abrEnabled}
                   className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono text-white disabled:opacity-40"
                 >
+                  <option value="original">نفس دقة المصدر الأصلية (4K/FHD Auto)</option>
                   <option value="3840x2160">4K UHD (3840x2160)</option>
                   <option value="1920x1080">Full HD (1920x1080)</option>
                   <option value="1280x720">HD (1280x720)</option>
@@ -328,13 +329,16 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                   disabled={streamCopyMode || abrEnabled}
                   className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono text-white disabled:opacity-40"
                 >
-                  <option value="1000k">1000k (خفيف جداً)</option>
-                  <option value="1500k">1500k (توفير باقة)</option>
-                  <option value="2000k">2000k (HD متوازن)</option>
-                  <option value="3000k">3000k (HD عالي)</option>
-                  <option value="4500k">4500k (Full HD)</option>
-                  <option value="6500k">6500k (4K متوسط)</option>
+                  <option value="crf18">تلقائي فائق النقاء (CRF 18 — شبه أصلي)</option>
+                  <option value="20000k">20000k (4K أصلي)</option>
+                  <option value="15000k">15000k (4K فائق)</option>
                   <option value="9000k">9000k (4K عالي)</option>
+                  <option value="6500k">6500k (4K متوسط)</option>
+                  <option value="4500k">4500k (Full HD)</option>
+                  <option value="3000k">3000k (HD عالي)</option>
+                  <option value="2000k">2000k (HD متوازن)</option>
+                  <option value="1500k">1500k (توفير باقة)</option>
+                  <option value="1000k">1000k (خفيف جداً)</option>
                 </select>
                 <select
                   value={cpuPreset}
@@ -382,9 +386,9 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                       : 'bg-slate-950 border-slate-800 text-slate-300 hover:border-slate-700'
                   }`}
                 >
-                  <p className="font-black">📶 مالتي كوالتي من نفس اللينك (ABR)</p>
+                  <p className="font-black">📶 مالتي كوالتي من نفس اللينك (4K ABR)</p>
                   <p className="text-[11px] opacity-80 mt-0.5">
-                    يخرج الأصلية (Stream Copy) + 720p + 480p من نفس رابط index.m3u8 مع تبديل تلقائي حسب السرعة أو تثبيت جودة!
+                    يخرج الأصلية 4K (باللوجو CRF 18 أو Stream Copy بدون لوجو) + 1080p + 720p + 480p من نفس رابط index.m3u8!
                   </p>
                 </button>
               </div>
@@ -678,7 +682,14 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                         await api.uploadLogo(selected.id, f);
                         if (streamCopyMode) {
                           setStreamCopyMode(false);
-                          await api.updateChannel(selected.id, { video_codec: 'h264', quality_preset: 'balanced' });
+                          setResolution('original');
+                          setBitrate('crf18');
+                          await api.updateChannel(selected.id, {
+                            video_codec: 'h264',
+                            quality_preset: 'balanced',
+                            resolution: 'original',
+                            video_bitrate: 'crf18'
+                          });
                         }
                         if (isLive) await api.restartChannel(selected.id);
                         onToast('تم رفع اللوجو وتفعيله على بث الـ Time-Shift!');
@@ -711,11 +722,15 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                         onClick={async () => {
                           if (!selected) return;
                           setStreamCopyMode(false);
+                          setResolution('original');
+                          setBitrate('crf18');
                           await api.updateChannel(selected.id, {
                             logo_path: p,
                             logo_opacity: 1.0,
                             video_codec: 'h264',
-                            quality_preset: 'balanced'
+                            quality_preset: 'balanced',
+                            resolution: 'original',
+                            video_bitrate: 'crf18'
                           });
                           if (isLive) await api.restartChannel(selected.id);
                           onToast(`تم تفعيل لوجو XSPORT ${num} الرسمي!`);
@@ -960,7 +975,8 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <span className="text-[10px] text-slate-400">روابط تثبيت جودة معينة:</span>
                     {[
-                      { key: 'src', label: 'الأصلية (Copy)', file: 'vsource_prog.m3u8' },
+                      { key: 'src', label: 'الأصلية 4K (Source)', file: 'vsource_prog.m3u8' },
+                      { key: '1080', label: '1080p FHD', file: 'v1080p_prog.m3u8' },
                       { key: '720', label: '720p HD', file: 'v720p_prog.m3u8' },
                       { key: '480', label: '480p SD', file: 'v480p_prog.m3u8' }
                     ].map((q) => (
