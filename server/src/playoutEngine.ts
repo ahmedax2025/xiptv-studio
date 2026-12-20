@@ -118,9 +118,6 @@ class ChannelRunner {
 
     if (channel.mode === 'timeshift_mux') {
       this.runTimeShiftMux(channel, hlsChannelDir);
-      if (!skipBgAutoSync && channel.ts_video_url.trim() && channel.ts_audio_url.trim()) {
-        this.triggerBackgroundAutoSync(channel);
-      }
     } else {
       this.state.currentIndex = 0;
       this.runPlayoutNext(hlsChannelDir, 0);
@@ -1203,7 +1200,7 @@ class ChannelRunner {
       '-hls_time', '6',
       '-hls_list_size', '7',
       '-hls_delete_threshold', '3',
-      '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
+      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
       '-hls_segment_filename', path.join(hlsChannelDir, 'seg_%05d.ts'),
       path.join(hlsChannelDir, 'index.m3u8')
     ];
@@ -1273,7 +1270,7 @@ class ChannelRunner {
           ...vEnc(2, '2000k'),
           '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
           '-f', 'hls', '-hls_time', '6', '-hls_list_size', '7', '-hls_delete_threshold', '3',
-          '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
+          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
           '-master_pl_name', 'index.m3u8',
           '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p',
           '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
@@ -1298,7 +1295,7 @@ class ChannelRunner {
           ...vEnc(2, '2000k'),
           '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
           '-f', 'hls', '-hls_time', '6', '-hls_list_size', '7', '-hls_delete_threshold', '3',
-          '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
+          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
           '-master_pl_name', 'index.m3u8',
           '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p',
           '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
