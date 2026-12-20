@@ -75,14 +75,36 @@ export const TimeShiftStudioView: React.FC<Props> = ({
   const [dragY, setDragY] = useState(3);
   const [dragWPct, setDragWPct] = useState(18);
   const previewBoxRef = useRef<HTMLDivElement | null>(null);
-  const dragModeRef = useRef<{
-    type: 'move' | 'resize';
-    startClientX: number;
-    startClientY: number;
-    origX: number;
-    origY: number;
-    origW: number;
-  } | null>(null);
+
+  const startLogoDrag = (type: 'move' | 'resize', e: React.PointerEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const box = previewBoxRef.current;
+    if (!box) return;
+    const rect = box.getBoundingClientRect();
+    const startClientX = e.clientX;
+    const startClientY = e.clientY;
+    const origX = dragX;
+    const origY = dragY;
+    const origW = dragWPct;
+
+    const onMove = (ev: PointerEvent) => {
+      const dxPct = ((ev.clientX - startClientX) / rect.width) * 100;
+      const dyPct = ((ev.clientY - startClientY) / rect.height) * 100;
+      if (type === 'move') {
+        setDragX(Number(Math.max(0, Math.min(99 - origW, origX + dxPct)).toFixed(1)));
+        setDragY(Number(Math.max(0, Math.min(92, origY + dyPct)).toFixed(1)));
+      } else {
+        setDragWPct(Number(Math.max(5, Math.min(35, origW + dxPct)).toFixed(1)));
+      }
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+  };
 
   useEffect(() => {
     if (initialChannelId) setSelectedId(initialChannelId);
@@ -962,27 +984,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 </div>
               </div>
 
-              <div
-                ref={previewBoxRef}
-                className="relative select-none"
-                onPointerMove={(e) => {
-                  const d = dragModeRef.current;
-                  const box = previewBoxRef.current;
-                  if (!d || !box) return;
-                  const rect = box.getBoundingClientRect();
-                  const dxPct = ((e.clientX - d.startClientX) / rect.width) * 100;
-                  const dyPct = ((e.clientY - d.startClientY) / rect.height) * 100;
-                  if (d.type === 'move') {
-                    setDragX(Number(Math.max(0.5, Math.min(99 - d.origW, d.origX + dxPct)).toFixed(1)));
-                    setDragY(Number(Math.max(0.5, Math.min(88, d.origY + dyPct)).toFixed(1)));
-                  } else {
-                    setDragWPct(Number(Math.max(5, Math.min(35, d.origW + dxPct)).toFixed(1)));
-                  }
-                }}
-                onPointerUp={() => {
-                  dragModeRef.current = null;
-                }}
-              >
+              <div ref={previewBoxRef} className="relative select-none">
                 <HlsPlayer
                   src={`/live/${selected.slug}/index.m3u8`}
                   isLive={isLive}
@@ -991,26 +993,15 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 />
 
                 {editLogoOnPreview && selected.logo_path && (
-                  <div className="absolute inset-0 z-20 pointer-events-auto">
+                  <div className="absolute inset-0 z-30 pointer-events-auto touch-none">
                     <div
-                      onPointerDown={(e) => {
-                        e.stopPropagation();
-                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                        dragModeRef.current = {
-                          type: 'move',
-                          startClientX: e.clientX,
-                          startClientY: e.clientY,
-                          origX: dragX,
-                          origY: dragY,
-                          origW: dragWPct
-                        };
-                      }}
+                      onPointerDown={(e) => startLogoDrag('move', e)}
                       style={{
                         left: `${dragX}%`,
                         top: `${dragY}%`,
                         width: `${dragWPct}%`
                       }}
-                      className="absolute cursor-move border-2 border-dashed border-amber-400 bg-black/25 rounded shadow-lg"
+                      className="absolute cursor-move touch-none border-2 border-dashed border-amber-400 bg-black/25 rounded shadow-lg"
                       title="اسحب اللوجو بالماوس فوق لوجو القناة الأجنبية"
                     >
                       <img
@@ -1020,19 +1011,8 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                         className="w-full h-auto block pointer-events-none"
                       />
                       <div
-                        onPointerDown={(e) => {
-                          e.stopPropagation();
-                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                          dragModeRef.current = {
-                            type: 'resize',
-                            startClientX: e.clientX,
-                            startClientY: e.clientY,
-                            origX: dragX,
-                            origY: dragY,
-                            origW: dragWPct
-                          };
-                        }}
-                        className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-amber-400 border-2 border-slate-950 cursor-nwse-resize shadow"
+                        onPointerDown={(e) => startLogoDrag('resize', e)}
+                        className="absolute -bottom-2.5 -right-2.5 h-5 w-5 rounded-full bg-amber-400 border-2 border-slate-950 cursor-nwse-resize shadow-md"
                         title="اسحب لتكبير أو تصغير اللوجو"
                       />
                     </div>
@@ -1041,10 +1021,45 @@ export const TimeShiftStudioView: React.FC<Props> = ({
               </div>
 
               {editLogoOnPreview && selected.logo_path && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-950/40 border border-amber-500/40 px-3 py-2 text-[11px]">
-                  <span className="font-mono text-amber-200">
-                    X:{dragX}% | Y:{dragY}% | العرض:{dragWPct}%
-                  </span>
+                <div className="rounded-xl bg-amber-950/40 border border-amber-500/40 p-3 space-y-2.5 text-[11px]">
+                  <div className="grid grid-cols-3 gap-2">
+                    <label className="space-y-1">
+                      <span className="text-amber-200 font-mono block">X (يمين/شمال): {dragX}%</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={95}
+                        step={0.5}
+                        value={dragX}
+                        onChange={(e) => setDragX(Number(e.target.value))}
+                        className="w-full accent-amber-400"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-amber-200 font-mono block">Y (فوق/تحت): {dragY}%</span>
+                      <input
+                        type="range"
+                        min={0}
+                        max={90}
+                        step={0.5}
+                        value={dragY}
+                        onChange={(e) => setDragY(Number(e.target.value))}
+                        className="w-full accent-amber-400"
+                      />
+                    </label>
+                    <label className="space-y-1">
+                      <span className="text-amber-200 font-mono block">الحجم: {dragWPct}%</span>
+                      <input
+                        type="range"
+                        min={5}
+                        max={35}
+                        step={0.5}
+                        value={dragWPct}
+                        onChange={(e) => setDragWPct(Number(e.target.value))}
+                        className="w-full accent-amber-400"
+                      />
+                    </label>
+                  </div>
                   <button
                     type="button"
                     onClick={async () => {
@@ -1060,9 +1075,9 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                       setEditLogoOnPreview(false);
                       onRefresh();
                     }}
-                    className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 font-extrabold text-slate-950 transition"
+                    className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 py-1.5 font-extrabold text-slate-950 transition"
                   >
-                    ✅ تطبيق مكان وحجم اللوجو
+                    ✅ تطبيق مكان وحجم اللوجو على البث
                   </button>
                 </div>
               )}
