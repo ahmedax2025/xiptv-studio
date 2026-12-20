@@ -157,7 +157,8 @@ app.get('/live/:slug.ts', (req, res) => {
     return res.status(403).send('Invalid Stream Token');
   }
 
-  const m3u8Path = path.join(HLS_DIR, slug, 'index.m3u8');
+  const vsourcePath = path.join(HLS_DIR, slug, 'vsource_prog.m3u8');
+  const m3u8Path = fs.existsSync(vsourcePath) ? vsourcePath : path.join(HLS_DIR, slug, 'index.m3u8');
   if (!fs.existsSync(m3u8Path)) {
     return res.status(503).send('Channel is currently offline');
   }
@@ -166,14 +167,16 @@ app.get('/live/:slug.ts', (req, res) => {
   res.setHeader('Content-Type', 'video/mp2t');
   res.setHeader('Cache-Control', 'no-cache');
 
+  // Use -re with -live_start_index -3 (18s safe cushion behind live edge) so MPEG-TS streams at steady 1.0x real-time without burst-stall stuttering in VLC/IPTV!
   const remux = spawn(
     FFMPEG_BIN,
     [
       '-hide_banner',
       '-loglevel',
       'error',
+      '-re',
       '-live_start_index',
-      '-5',
+      '-3',
       '-i',
       m3u8Path,
       '-map',
