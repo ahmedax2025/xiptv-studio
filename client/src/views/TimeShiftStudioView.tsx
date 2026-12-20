@@ -797,9 +797,47 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 </div>
               ) : (
                 <p className="text-[11px] text-slate-400">
-                  ارفع لوجو PNG واحد لقناتك، وبعدها تقدر تسحبه وتكبّره بالماوس أو السلايدرات مباشرة فوق البريفيو.
+                  ارفع لوجو PNG لقناتك أو اختار من اللوجوهات الرسمية بالأسفل، وبعدها حرّكه وكبّره بالماوس أو السلايدرات مباشرة فوق البريفيو.
                 </p>
               )}
+
+              {/* Official XSPORT 1..4 Quick Logos */}
+              <div className="grid grid-cols-4 gap-2">
+                {[1, 2, 3, 4].map((num) => {
+                  const p = `/uploads/logos/xsport-${num}.png`;
+                  return (
+                    <button
+                      key={num}
+                      type="button"
+                      onClick={async () => {
+                        if (!selected) return;
+                        try {
+                          setStreamCopyMode(false);
+                          setResolution('original');
+                          await api.updateChannel(selected.id, {
+                            logo_path: p,
+                            logo_opacity: 1.0,
+                            video_codec: 'h264',
+                            quality_preset: 'balanced',
+                            resolution: 'original'
+                          });
+                          setEditLogoOnPreview(true);
+                          if (isLive) await api.restartChannel(selected.id);
+                          onToast(`تم اختيار لوجو XSPORT ${num} — حرّكه على البريفيو واضغط حفظ!`);
+                          await onRefresh();
+                        } catch (err) {
+                          onToast((err as Error).message, 'err');
+                        }
+                      }}
+                      className={`rounded-xl p-1.5 bg-slate-950 border transition ${
+                        selected.logo_path === p ? 'border-amber-400 ring-1 ring-amber-400' : 'border-slate-800 hover:border-slate-600'
+                      }`}
+                    >
+                      <img src={p} alt={`XSPORT ${num}`} className="h-7 w-full object-contain" />
+                    </button>
+                  );
+                })}
+              </div>
 
               {streamCopyMode && selected.logo_path && (
                 <div className="rounded-lg bg-amber-950/50 border border-amber-500/40 p-2 text-[11px] text-amber-300">

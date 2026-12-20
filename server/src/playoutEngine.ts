@@ -697,7 +697,7 @@ class ChannelRunner {
       let logoSrc = `${logoInputIdx}:v`;
       if (isOriginalRes) {
         filters.push(
-          `[${logoInputIdx}:v][${cur}]scale2ref=w='max(40,trunc(main_w*${scaleRatio.toFixed(4)}/2)*2)':h='max(20,trunc(ow/dar/2)*2)'[logo_scaled][${cur}_ref]`
+          `[${logoInputIdx}:v][${cur}]scale2ref=w='max(40,trunc(rw*${scaleRatio.toFixed(4)}/2)*2)':h='max(20,trunc(ow*ih/iw/2)*2)'[logo_scaled][${cur}_ref]`
         );
         logoSrc = 'logo_scaled';
         cur = `${cur}_ref`;
@@ -729,7 +729,7 @@ class ChannelRunner {
       cur = 'vlogo';
     }
 
-    if (channel.overlay_show_live) {
+    if (channel.overlay_show_live && channel.mode !== 'timeshift_mux') {
       filters.push(
         `[${cur}]drawbox=x=24:y=24:w=88:h=34:color=0xDC2626@0.9:t=fill,drawtext=text='LIVE':fontcolor=white:fontsize=20:x=44:y=32[vlive]`
       );
