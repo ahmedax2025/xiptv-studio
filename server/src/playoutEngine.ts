@@ -659,7 +659,8 @@ class ChannelRunner {
     if (hasLogo) {
       const margin = channel.logo_margin ?? 24;
       const scaleRatio = Math.max(0.04, Math.min((channel.logo_scale || 140) / 1280, 0.35));
-      const scaleW = Math.max(40, Math.min(Math.round(w * scaleRatio), Math.floor(w * 0.4)));
+      const refW = isOriginalRes ? 3840 : w;
+      const scaleW = Math.max(40, Math.min(Math.round(refW * scaleRatio), Math.floor(refW * 0.4)));
       const opacity = Math.max(0.1, Math.min(channel.logo_opacity ?? 0.9, 1.0));
 
       const anim = channel.logo_animation || 'none';
@@ -694,16 +695,8 @@ class ChannelRunner {
         spinY = `H-h-${margin}`;
       }
 
-      let logoSrc = `${logoInputIdx}:v`;
-      if (isOriginalRes) {
-        filters.push(
-          `[${logoInputIdx}:v][${cur}]scale2ref=w='max(40,trunc(rw*${scaleRatio.toFixed(4)}/2)*2)':h='max(20,trunc(ow*ih/iw/2)*2)'[logo_scaled][${cur}_ref]`
-        );
-        logoSrc = 'logo_scaled';
-        cur = `${cur}_ref`;
-      }
-
-      const scalePrefix = isOriginalRes ? '' : `scale=${scaleW}:-1,`;
+      const logoSrc = `${logoInputIdx}:v`;
+      const scalePrefix = `scale=${scaleW}:-1,`;
       if (anim === 'spin3d') {
         filters.push(
           `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},scale=w='max(4,trunc(iw*abs(cos(if(lt(mod(t,6),1.2),mod(t,6)*PI/1.2,0)))/2)*2)':h=ih:eval=frame[logo]`
@@ -1084,7 +1077,6 @@ class ChannelRunner {
         '-reconnect_at_eof', '1',
         '-reconnect_streamed', '1',
         '-reconnect_on_network_error', '1',
-        '-reconnect_on_http_error', '4xx,5xx',
         '-reconnect_delay_max', '5'
       );
     } else {
@@ -1105,7 +1097,6 @@ class ChannelRunner {
         '-reconnect_at_eof', '1',
         '-reconnect_streamed', '1',
         '-reconnect_on_network_error', '1',
-        '-reconnect_on_http_error', '4xx,5xx',
         '-reconnect_delay_max', '5'
       );
     } else {
