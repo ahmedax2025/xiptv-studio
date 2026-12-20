@@ -1177,20 +1177,24 @@ class ChannelRunner {
     const origVol = Math.max(0, Math.min(channel.ts_orig_volume ?? 0.2, 2.0)).toFixed(2);
     const commVol = Math.max(0, Math.min(channel.ts_audio_volume ?? 1.0, 3.0)).toFixed(2);
 
-    // Physical sample-accurate delay via adelay (immune to arbitrary IPTV MPEG-TS PTS clocks!):
-    // delayMs > 0 -> Arabic is AHEAD -> physically delay Arabic [1:a] by delayMs ms
-    // delayMs < 0 -> Foreign is AHEAD -> physically delay Foreign video (tpad/itsoffset) + Foreign stadium audio [0:a] by |delayMs| ms
+    // Physical sample-accurate delay + Pre-Roll Sync Buffer (trim/atrim):
+    // Waits |delaySec| silently until audio & video align 100%, then outputs the VERY FIRST segment already synced (ZERO frozen frames, ZERO initial silence, ZERO muxer lag!)
+    const usePreRollTrim = !isVideoCopy && absDelayMs >= 200;
+    const trimDur = delaySec.toFixed(3);
     const commDelayFilter = delayMs > 0 ? `,adelay=${absDelayMs}:all=1` : '';
     const origDelayFilter = delayMs < 0 ? `,adelay=${absDelayMs}:all=1` : '';
+    const videoPreRoll = usePreRollTrim ? `,trim=start=${trimDur},setpts=PTS-STARTPTS` : '';
+    const audioPreRoll = usePreRollTrim ? `,atrim=start=${trimDur},asetpts=PTS-STARTPTS` : '';
+
     const videoShiftFilter =
       delayMs < 0
-        ? `setpts=PTS-STARTPTS,tpad=start_duration=${delaySec.toFixed(3)}:start_mode=clone`
-        : `setpts=PTS-STARTPTS`;
+        ? `setpts=PTS-STARTPTS,tpad=start_duration=${trimDur}:start_mode=clone${videoPreRoll}`
+        : `setpts=PTS-STARTPTS${videoPreRoll}`;
 
     const audioFilter =
       channel.ts_keep_orig_audio === 1
-        ? `[0:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${origDelayFilter},volume=${origVol}[aorig];[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=longest:dropout_transition=2[aout]`
-        : `[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}[aout]`;
+        ? `[0:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${origDelayFilter},volume=${origVol}[aorig];[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}[acomm];[aorig][acomm]amix=inputs=2:duration=longest:dropout_transition=2${audioPreRoll}[aout]`
+        : `[1:a]asetpts=PTS-STARTPTS,aresample=48000:async=1${commDelayFilter},volume=${commVol}${audioPreRoll}[aout]`;
 
     const tsHlsOutput = [
       '-max_muxing_queue_size', '16384',
