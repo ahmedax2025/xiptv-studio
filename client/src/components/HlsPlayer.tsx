@@ -45,8 +45,10 @@ export const HlsPlayer: React.FC<HlsPlayerProps> = ({
       if (Hls.isSupported()) {
         hls = new Hls({
           enableWorker: true,
-          lowLatencyMode: true,
-          liveSyncDurationCount: 2,
+          lowLatencyMode: false,
+          liveSyncDurationCount: 3,
+          liveMaxLatencyDurationCount: 8,
+          maxBufferLength: 30,
           manifestLoadingMaxRetry: 10,
           manifestLoadingRetryDelay: 1500
         });

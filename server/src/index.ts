@@ -168,7 +168,24 @@ app.get('/live/:slug.ts', (req, res) => {
 
   const remux = spawn(
     FFMPEG_BIN,
-    ['-hide_banner', '-loglevel', 'error', '-live_start_index', '-1', '-i', m3u8Path, '-c', 'copy', '-f', 'mpegts', 'pipe:1'],
+    [
+      '-hide_banner',
+      '-loglevel',
+      'error',
+      '-live_start_index',
+      '-3',
+      '-i',
+      m3u8Path,
+      '-map',
+      '0:v:0',
+      '-map',
+      '0:a:0?',
+      '-c',
+      'copy',
+      '-f',
+      'mpegts',
+      'pipe:1'
+    ],
     { stdio: ['ignore', 'pipe', 'ignore'] }
   );
 
