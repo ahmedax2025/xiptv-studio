@@ -71,6 +71,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
 
   // Interactive Mouse Drag & Resize Logo right on top of the Live Preview
   const [editLogoOnPreview, setEditLogoOnPreview] = useState(false);
+  const [playerNonce, setPlayerNonce] = useState(0);
   const [dragX, setDragX] = useState(76);
   const [dragY, setDragY] = useState(3);
   const [dragWPct, setDragWPct] = useState(18);
@@ -939,6 +940,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
 
               <div ref={previewBoxRef} className="relative select-none">
                 <HlsPlayer
+                  key={`${selected.id}-${playerNonce}`}
                   src={`/live/${selected.slug}/index.m3u8`}
                   isLive={isLive}
                   channelName={selected.name}
@@ -1033,6 +1035,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                           setResolution('original');
                         }
                         if (isLive) await api.restartChannel(selected.id);
+                        setPlayerNonce((n) => n + 1);
                         onToast(`تم حفظ وتثبيت اللوجو على X:${dragX}% Y:${dragY}%!`);
                         setEditLogoOnPreview(false);
                         await onRefresh();

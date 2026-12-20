@@ -658,8 +658,8 @@ class ChannelRunner {
 
     if (hasLogo) {
       const margin = channel.logo_margin ?? 24;
-      const scaleW = Math.max(40, Math.min(channel.logo_scale || 140, Math.floor(w * 0.4)));
       const scaleRatio = Math.max(0.04, Math.min((channel.logo_scale || 140) / 1280, 0.35));
+      const scaleW = Math.max(40, Math.min(Math.round(w * scaleRatio), Math.floor(w * 0.4)));
       const opacity = Math.max(0.1, Math.min(channel.logo_opacity ?? 0.9, 1.0));
 
       const anim = channel.logo_animation || 'none';
