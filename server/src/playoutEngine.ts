@@ -1067,8 +1067,7 @@ class ChannelRunner {
 
     const args: string[] = ['-hide_banner', '-loglevel', 'warning', '-stats', '-fflags', '+genpts+discardcorrupt'];
 
-    // Input 0: Foreign Video Stream (Large 4096 thread_queue_size prevents blocking/stuttering during Time-Shift offset!)
-    args.push('-thread_queue_size', '4096');
+    // Input 0: Foreign Video Stream
     if (isVideoRemote) {
       args.push(
         '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
@@ -1088,7 +1087,6 @@ class ChannelRunner {
     args.push('-i', channel.ts_video_url.trim());
 
     // Input 1: Arabic Commentary / Radio Audio Stream (only [1:a] is mapped, so FFmpeg never decodes [1:v]!)
-    args.push('-thread_queue_size', '4096');
     if (isAudioRemote) {
       args.push(
         '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
