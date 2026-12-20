@@ -176,7 +176,7 @@ app.get('/live/:slug.ts', (req, res) => {
       'error',
       '-re',
       '-live_start_index',
-      '-3',
+      '-2',
       '-i',
       m3u8Path,
       '-map',
