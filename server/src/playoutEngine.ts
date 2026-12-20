@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,17 +27,6 @@ export interface LogEntry {
   level: 'info' | 'warn' | 'error' | 'ffmpeg';
   message: string;
 }
-
-const FFMPEG_MAJOR_VERSION: number = (() => {
-  try {
-    const out = execFileSync(FFMPEG_BIN, ['-version'], { encoding: 'utf8', timeout: 3000 });
-    const m = out.match(/ffmpeg version\s+n?(\d+)\./i);
-    return m ? parseInt(m[1], 10) : 4;
-  } catch {
-    return 4;
-  }
-})();
-const SCALE2REF_REF_W = FFMPEG_MAJOR_VERSION >= 7 ? 'rw' : 'main_w';
 
 class ChannelRunner {
   public state: ChannelRuntimeState;
@@ -778,15 +767,8 @@ class ChannelRunner {
         spinY = `H-h-${margin}`;
       }
 
-      let logoSrc = `${logoInputIdx}:v`;
-      if (isOriginalRes) {
-        filters.push(
-          `[${logoInputIdx}:v][${cur}]scale2ref=w='max(40,trunc(${SCALE2REF_REF_W}*${scaleRatio.toFixed(4)}/2)*2)':h='max(20,trunc(ow*ih/iw/2)*2)'[logo_scaled][${cur}_ref]`
-        );
-        logoSrc = 'logo_scaled';
-        cur = `${cur}_ref`;
-      }
-      const scalePrefix = isOriginalRes ? '' : `scale=${scaleW}:-1,`;
+      const logoSrc = `${logoInputIdx}:v`;
+      const scalePrefix = `scale=${scaleW}:-1,`;
       if (anim === 'spin3d') {
         filters.push(
           `[${logoSrc}]${scalePrefix}format=rgba,colorchannelmixer=aa=${opacity.toFixed(2)},scale=w='max(4,trunc(iw*abs(cos(if(lt(mod(t,6),1.2),mod(t,6)*PI/1.2,0)))/2)*2)':h=ih:eval=frame[logo]`
@@ -1248,8 +1230,11 @@ class ChannelRunner {
         Boolean(channel.ticker_enabled && channel.ticker_text.trim()) ||
         Boolean(channel.timer_enabled) ||
         Boolean(channel.overlay_show_live);
-      // Always keep native source resolution (4K/FHD) before splitting ABR tiers!
-      const abrCh: Channel = { ...channel, resolution: 'original' };
+      // Use channel's configured resolution (or 1920x1080 if 'original') so logo scale=${scaleW}:-1 is 100% crisp & exact!
+      const abrCh: Channel =
+        channel.resolution && channel.resolution !== 'original'
+          ? channel
+          : { ...channel, resolution: '1920x1080' };
       const videoFilter = this.buildVideoFilterGraph(abrCh, hasLogo, 2);
       const gop = '60';
       const useNvenc = channel.hw_accel === 'nvenc' && isEncoderWorking('h264_nvenc');

@@ -361,7 +361,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 <select
                   value={resolution}
                   onChange={(e) => setResolution(e.target.value)}
-                  disabled={streamCopyMode || abrEnabled}
+                  disabled={streamCopyMode}
                   className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono text-white disabled:opacity-40"
                 >
                   <option value="original">نفس دقة المصدر الأصلية (4K/FHD Auto)</option>
@@ -814,13 +814,11 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                         if (!selected) return;
                         try {
                           setStreamCopyMode(false);
-                          setResolution('original');
                           await api.updateChannel(selected.id, {
                             logo_path: p,
                             logo_opacity: 1.0,
                             video_codec: 'h264',
-                            quality_preset: 'balanced',
-                            resolution: 'original'
+                            quality_preset: 'balanced'
                           });
                           setEditLogoOnPreview(true);
                           if (isLive) await api.restartChannel(selected.id);
