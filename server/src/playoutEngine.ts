@@ -138,6 +138,23 @@ class ChannelRunner {
     }
   }
 
+  /** Seamless hot-reload without deleting HLS playlist/segments (uses +append_list+discont_start so viewers NEVER disconnect!) */
+  public hotReload(): void {
+    const channel = getChannelById(this.channelId);
+    if (!channel || this.stopped) return;
+    this.stopSync();
+    const hlsChannelDir = path.join(HLS_DIR, channel.slug);
+    fs.mkdirSync(hlsChannelDir, { recursive: true });
+    this.state.startedAt = Date.now();
+    this.state.audioDelayMs = channel.ts_audio_delay_ms || 0;
+    this.emitState();
+    if (channel.mode === 'timeshift_mux') {
+      this.runTimeShiftMux(channel, hlsChannelDir);
+    } else {
+      this.runPlayoutNext(hlsChannelDir, 0);
+    }
+  }
+
   private triggerBackgroundAutoSync(channel: Channel): void {
     if (this.bgAutoSyncRunning) return;
     this.bgAutoSyncRunning = true;
@@ -169,9 +186,9 @@ class ChannelRunner {
           this.manager.log(
             this.channelId,
             'info',
-            `✅ ضبط تلقائي في الخلفية: تم مطابقة الصورتين (${res.methodUsed.toUpperCase()}) وتحديث التزامن تلقائياً إلى ${clamped >= 0 ? '+' : ''}${clamped}ms!`
+            `✅ ضبط تلقائي في الخلفية (بدون انقطاع للمشاهدين): تم مطابقة الصورتين (${res.methodUsed.toUpperCase()}) وتحديث التزامن بسلاسة إلى ${clamped >= 0 ? '+' : ''}${clamped}ms!`
           );
-          this.start(true);
+          this.hotReload();
         } else {
           this.manager.log(
             this.channelId,
@@ -1427,6 +1444,12 @@ export class PlayoutManager extends EventEmitter {
   public restartChannel(channelId: string): ChannelRuntimeState {
     const r = this.getOrCreateRunner(channelId);
     r.start();
+    return r.state;
+  }
+
+  public hotReloadChannel(channelId: string): ChannelRuntimeState {
+    const r = this.getOrCreateRunner(channelId);
+    r.hotReload();
     return r.state;
   }
 

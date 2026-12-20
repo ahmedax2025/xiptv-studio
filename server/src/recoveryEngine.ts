@@ -92,7 +92,7 @@ class RecoveryEngine {
         st.channelId
       );
 
-      playoutManager.restartChannel(st.channelId);
+      playoutManager.hotReloadChannel(st.channelId);
     }
   }
 }
