@@ -173,7 +173,7 @@ app.get('/live/:slug.ts', (req, res) => {
       '-loglevel',
       'error',
       '-live_start_index',
-      '-3',
+      '-5',
       '-i',
       m3u8Path,
       '-map',
