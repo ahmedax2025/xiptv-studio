@@ -73,25 +73,19 @@ function buildInputArgs(streamUrl: string): string[] {
   return args;
 }
 
-/**
- * Captures a crystal-clear Full-HD PNG snapshot + 3 zoomed scoreboard crops (top-left, top-right, bottom-left)
- */
-async function captureCrispFrameAndCrops(
-  streamUrl: string,
-  prefix: string
-): Promise<{
-  fullPath: string;
-  fullUrl: string;
-  previewCropUrl: string;
-  ocrCandidates: string[];
-} | null> {
+async function captureSimultaneousPair(
+  videoUrl: string,
+  audioUrl: string
+): Promise<{ vidPath: string; vidName: string; audPath: string; audName: string } | null> {
   const id = uuidv4().slice(0, 8);
-  const fullName = `sync_${prefix}_${id}.png`;
-  const fullPath = path.join(UPLOADS_THUMBS_DIR, fullName);
-  const inputArgs = buildInputArgs(streamUrl);
-
+  const vidName = `sync_vid_${id}.png`;
+  const audName = `sync_aud_${id}.png`;
+  const vidPath = path.join(UPLOADS_THUMBS_DIR, vidName);
+  const audPath = path.join(UPLOADS_THUMBS_DIR, audName);
+  const vidIn = buildInputArgs(videoUrl);
+  const audIn = buildInputArgs(audioUrl);
   try {
-    // Full native HD crisp PNG (no blurry JPEG compression!)
+    // Single FFmpeg process opens BOTH streams first, then captures frame 1 from BOTH at the EXACT same second!
     await execFileAsync(
       FFMPEG_BIN,
       [
@@ -99,17 +93,78 @@ async function captureCrispFrameAndCrops(
         '-hide_banner',
         '-loglevel',
         'error',
-        ...inputArgs,
+        ...vidIn,
         '-i',
-        streamUrl,
+        videoUrl,
+        ...audIn,
+        '-i',
+        audioUrl,
+        '-map',
+        '0:v:0',
         '-frames:v',
         '1',
         '-vf',
         "scale='min(1920,iw)':-1",
-        fullPath
+        vidPath,
+        '-map',
+        '1:v:0',
+        '-frames:v',
+        '1',
+        '-vf',
+        "scale='min(1920,iw)':-1",
+        audPath
       ],
-      { timeout: 18000 }
+      { timeout: 20000 }
     );
+    if (fs.existsSync(vidPath) && fs.existsSync(audPath)) {
+      return { vidPath, vidName, audPath, audName };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Captures a crystal-clear Full-HD PNG snapshot + 3 zoomed scoreboard crops (top-left, top-right, bottom-left)
+ */
+async function captureCrispFrameAndCrops(
+  streamUrl: string,
+  prefix: string,
+  preCaptured?: { fullPath: string; fullName: string }
+): Promise<{
+  fullPath: string;
+  fullUrl: string;
+  previewCropUrl: string;
+  ocrCandidates: string[];
+} | null> {
+  const id = uuidv4().slice(0, 8);
+  const fullName = preCaptured?.fullName || `sync_${prefix}_${id}.png`;
+  const fullPath = preCaptured?.fullPath || path.join(UPLOADS_THUMBS_DIR, fullName);
+  const inputArgs = buildInputArgs(streamUrl);
+
+  try {
+    // Full native HD crisp PNG (no blurry JPEG compression!)
+    if (!preCaptured) {
+      await execFileAsync(
+        FFMPEG_BIN,
+        [
+          '-y',
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          ...inputArgs,
+          '-i',
+          streamUrl,
+          '-frames:v',
+          '1',
+          '-vf',
+          "scale='min(1920,iw)':-1",
+          fullPath
+        ],
+        { timeout: 18000 }
+      );
+    }
 
     if (!fs.existsSync(fullPath)) return null;
 
@@ -431,10 +486,19 @@ async function runSingleSyncPass(
 ): Promise<AutoSyncResult> {
   const capturedAt = new Date().toISOString();
 
-  // Always capture crisp Full-HD snapshots so user can visually inspect clearly!
+  // Capture BOTH frames in a single FFmpeg process so both snapshots are taken at the EXACT same second!
+  const pair = await captureSimultaneousPair(videoUrl.trim(), audioUrl.trim());
   const [vidCap, audCap] = await Promise.all([
-    captureCrispFrameAndCrops(videoUrl.trim(), 'vid'),
-    captureCrispFrameAndCrops(audioUrl.trim(), 'aud')
+    captureCrispFrameAndCrops(
+      videoUrl.trim(),
+      'vid',
+      pair ? { fullPath: pair.vidPath, fullName: pair.vidName } : undefined
+    ),
+    captureCrispFrameAndCrops(
+      audioUrl.trim(),
+      'aud',
+      pair ? { fullPath: pair.audPath, fullName: pair.audName } : undefined
+    )
   ]);
 
   const videoStream: SyncProbeSnapshot = {
