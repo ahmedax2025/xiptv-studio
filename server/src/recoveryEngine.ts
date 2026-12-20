@@ -32,7 +32,7 @@ class RecoveryEngine {
       }
 
       // Give freshly started channels warmup window (plus Time-Shift offset delay if any)
-      const warmupMs = Math.max(45_000, Math.abs(st.audioDelayMs || 0) + 35_000);
+      const warmupMs = Math.max(60_000, Math.abs(st.audioDelayMs || 0) + 45_000);
       if (st.startedAt && now - st.startedAt < warmupMs) continue;
 
       const hlsDir = path.join(HLS_DIR, st.slug);
@@ -51,7 +51,7 @@ class RecoveryEngine {
               // ignore file being rotated
             }
           }
-          if (latestMtime > 0 && now - latestMtime <= 35_000) {
+          if (latestMtime > 0 && now - latestMtime <= 65_000) {
             isStale = false;
           }
         } catch {

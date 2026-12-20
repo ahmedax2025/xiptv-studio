@@ -646,8 +646,8 @@ class ChannelRunner {
 
     const filters: string[] = [];
     if (isOriginalRes) {
-      // Keep exact source resolution (4K/FHD) and original FPS (50/60fps) with zero downscaling!
-      filters.push(`[0:v]setsar=1,format=yuv420p[base]`);
+      // Keep exact source resolution (4K/FHD) at smooth 30fps (prevents 50/60fps 4K CPU/GPU overload & stuttering!)
+      filters.push(`[0:v]fps=30,setsar=1,format=yuv420p[base]`);
     } else {
       filters.push(
         `[0:v]scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2:black,setsar=1,fps=${fps},format=yuv420p[base]`
@@ -1079,11 +1079,12 @@ class ChannelRunner {
     if (isVideoRemote) {
       args.push(
         '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
-        '-rw_timeout', '15000000',
+        '-rw_timeout', '30000000',
         '-reconnect', '1',
         '-reconnect_at_eof', '1',
         '-reconnect_streamed', '1',
         '-reconnect_on_network_error', '1',
+        '-reconnect_on_http_error', '4xx,5xx',
         '-reconnect_delay_max', '5'
       );
     } else {
@@ -1099,11 +1100,12 @@ class ChannelRunner {
     if (isAudioRemote) {
       args.push(
         '-user_agent', 'VLC/3.0.20 LibVLC/3.0.20',
-        '-rw_timeout', '15000000',
+        '-rw_timeout', '30000000',
         '-reconnect', '1',
         '-reconnect_at_eof', '1',
         '-reconnect_streamed', '1',
         '-reconnect_on_network_error', '1',
+        '-reconnect_on_http_error', '4xx,5xx',
         '-reconnect_delay_max', '5'
       );
     } else {
@@ -1133,10 +1135,10 @@ class ChannelRunner {
       '-max_muxing_queue_size', '16384',
       '-avoid_negative_ts', 'make_zero',
       '-f', 'hls',
-      '-hls_time', '4',
-      '-hls_list_size', '10',
-      '-hls_delete_threshold', '6',
-      '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+      '-hls_time', '6',
+      '-hls_list_size', '12',
+      '-hls_delete_threshold', '8',
+      '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
       '-hls_segment_filename', path.join(hlsChannelDir, 'seg_%05d.ts'),
       path.join(hlsChannelDir, 'index.m3u8')
     ];
@@ -1170,18 +1172,27 @@ class ChannelRunner {
       // Always keep native source resolution (4K/FHD) before splitting ABR tiers!
       const abrCh: Channel = { ...channel, resolution: 'original' };
       const videoFilter = this.buildVideoFilterGraph(abrCh, hasLogo, 2);
-      const gop = String((channel.fps || 25) * 2);
+      const gop = '60';
       const useNvenc = channel.hw_accel === 'nvenc' && isEncoderWorking('h264_nvenc');
       const vEnc = (idx: number, br: string) =>
         useNvenc
-          ? [`-c:v:${idx}`, 'h264_nvenc', '-preset', 'p4', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br, `-maxrate:v:${idx}`, br]
-          : [`-c:v:${idx}`, 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br];
+          ? [`-c:v:${idx}`, 'h264_nvenc', '-preset', 'p1', '-tune', 'll', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br, `-maxrate:v:${idx}`, br]
+          : [`-c:v:${idx}`, 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, `-b:v:${idx}`, br, `-maxrate:v:${idx}`, br];
 
       if (hasVisualOverlay) {
-        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=4[a0][a1][a2][a3];[vts]split=4[vsrc][v1in][v2in][v3in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v3in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
+        // 3 smooth tiers (Original 4K + 1080p + 720p) — respects user-chosen 4K bitrate & stays >= 1.0x with zero stutter!
+        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=3[a0][a1][a2];[vts]split=3[vsrc][v1in][v2in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720]`;
+        const chosenBr = channel.video_bitrate || '7500k';
+        const isAuto4k = chosenBr === 'crf18';
+        const brNum = parseInt(chosenBr, 10) || 7500;
+        const brBuf = `${Math.max(brNum * 2, 10000)}k`;
         const srcEnc = useNvenc
-          ? ['-c:v:0', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', '7500k', '-maxrate:v:0', '9500k', '-bufsize:v:0', '19000k']
-          : ['-c:v:0', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-crf:v:0', '23', '-maxrate:v:0', '9500k', '-bufsize:v:0', '19000k'];
+          ? isAuto4k
+            ? ['-c:v:0', 'h264_nvenc', '-preset', 'p1', '-tune', 'll', '-rc', 'vbr', '-cq', '23', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', '7500k', '-maxrate:v:0', '9500k', '-bufsize:v:0', '19000k']
+            : ['-c:v:0', 'h264_nvenc', '-preset', 'p1', '-tune', 'll', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', chosenBr, '-maxrate:v:0', chosenBr, '-bufsize:v:0', brBuf]
+          : isAuto4k
+            ? ['-c:v:0', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-crf:v:0', '23', '-maxrate:v:0', '9000k', '-bufsize:v:0', '18000k']
+            : ['-c:v:0', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', chosenBr, '-maxrate:v:0', chosenBr, '-bufsize:v:0', brBuf];
         args.push(
           '-max_muxing_queue_size', '16384',
           '-avoid_negative_ts', 'make_zero',
@@ -1189,26 +1200,24 @@ class ChannelRunner {
           '-map', '[vsrc]', '-map', '[a0]',
           '-map', '[v1080]', '-map', '[a1]',
           '-map', '[v720]', '-map', '[a2]',
-          '-map', '[v480]', '-map', '[a3]',
           ...srcEnc,
-          ...vEnc(1, '4500k'),
-          ...vEnc(2, '2200k'),
-          ...vEnc(3, '1000k'),
+          ...vEnc(1, '4000k'),
+          ...vEnc(2, '2000k'),
           '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-          '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
-          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+          '-f', 'hls', '-hls_time', '6', '-hls_list_size', '12', '-hls_delete_threshold', '8',
+          '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
           '-master_pl_name', 'index.m3u8',
-          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p v:3,a:3,name:480p',
+          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p',
           '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
           path.join(hlsChannelDir, 'v%v_prog.m3u8')
         );
         this.manager.log(
           this.channelId,
           'info',
-          `📶 Time-Shift 4-Tier ABR مع اللوجو (الأصلية 4K CRF18 + 1080p + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+          `📶 Time-Shift 3-Tier ABR مع اللوجو (الأصلية 4K + 1080p + 720p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
         );
       } else {
-        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=4[a0][a1][a2][a3];[vts]split=3[v1in][v2in][v3in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v3in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
+        const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=3[a0][a1][a2];[vts]split=2[v1in][v2in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720]`;
         args.push(
           '-max_muxing_queue_size', '16384',
           '-avoid_negative_ts', 'make_zero',
@@ -1216,23 +1225,21 @@ class ChannelRunner {
           '-map', '0:v:0', '-map', '[a0]',
           '-map', '[v1080]', '-map', '[a1]',
           '-map', '[v720]', '-map', '[a2]',
-          '-map', '[v480]', '-map', '[a3]',
           '-c:v:0', 'copy',
-          ...vEnc(1, '4500k'),
-          ...vEnc(2, '2200k'),
-          ...vEnc(3, '1000k'),
+          ...vEnc(1, '4000k'),
+          ...vEnc(2, '2000k'),
           '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-ac', '2',
-          '-f', 'hls', '-hls_time', '4', '-hls_list_size', '10', '-hls_delete_threshold', '6',
-          '-hls_flags', 'delete_segments+omit_endlist+independent_segments+temp_file',
+          '-f', 'hls', '-hls_time', '6', '-hls_list_size', '12', '-hls_delete_threshold', '8',
+          '-hls_flags', 'delete_segments+append_list+discont_start+omit_endlist+independent_segments+temp_file',
           '-master_pl_name', 'index.m3u8',
-          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p v:3,a:3,name:480p',
+          '-var_stream_map', 'v:0,a:0,name:source v:1,a:1,name:1080p v:2,a:2,name:720p',
           '-hls_segment_filename', path.join(hlsChannelDir, 'v%v_seg_%05d.ts'),
           path.join(hlsChannelDir, 'v%v_prog.m3u8')
         );
         this.manager.log(
           this.channelId,
           'info',
-          `📶 Time-Shift 4-Tier ABR (الأصلية Stream Copy + 1080p + 720p + 480p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
+          `📶 Time-Shift 3-Tier ABR (الأصلية Stream Copy + 1080p + 720p | Sync: ${delayMs >= 0 ? `تأخير الصوت +${delayMs}ms` : `تأخير الفيديو -${absDelayMs}ms`})`
         );
       }
     } else {

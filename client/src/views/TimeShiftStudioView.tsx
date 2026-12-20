@@ -61,7 +61,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
   const [saving, setSaving] = useState(false);
   const [autoSyncing, setAutoSyncing] = useState(false);
   const [autoCovering, setAutoCovering] = useState(false);
-  const [autoCoverOnSave, setAutoCoverOnSave] = useState(true);
+  const [autoCoverOnSave, setAutoCoverOnSave] = useState(false);
   const [syncResult, setSyncResult] = useState<AutoSyncResult | null>(null);
   const [zoomedImg, setZoomedImg] = useState<string | null>(null);
   const [copiedKey, setCopiedKey] = useState('');
@@ -164,6 +164,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
     const effectiveDelay = overrideDelay !== undefined ? overrideDelay : delayMs;
     setSaving(true);
     try {
+      const logoScalePx = Math.max(60, Math.min(450, Math.round((dragWPct / 100) * 1280)));
       await api.updateChannel(selected.id, {
         ts_video_url: videoUrl,
         ts_audio_url: audioUrl,
@@ -180,7 +181,10 @@ export const TimeShiftStudioView: React.FC<Props> = ({
         ticker_enabled: tickerEnabled ? 1 : 0,
         ticker_text: tickerText,
         ticker_bg_color: tickerBg,
-        hw_accel: cpuPreset
+        hw_accel: cpuPreset,
+        ...(selected.logo_path
+          ? { logo_x: dragX, logo_y: dragY, logo_scale: logoScalePx, logo_opacity: 1.0, delogo_w: 0, delogo_h: 0 }
+          : {})
       });
       if (autoCoverOnSave && !streamCopyMode && videoUrl.trim() && selected.logo_path) {
         try {
@@ -368,14 +372,16 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 <select
                   value={bitrate}
                   onChange={(e) => setBitrate(e.target.value)}
-                  disabled={streamCopyMode || abrEnabled}
+                  disabled={streamCopyMode}
                   className="rounded-xl bg-slate-950 border border-slate-800 px-3 py-2 text-xs font-mono text-white disabled:opacity-40"
                 >
-                  <option value="crf18">تلقائي فائق النقاء (CRF 18 — شبه أصلي)</option>
-                  <option value="20000k">20000k (4K أصلي)</option>
-                  <option value="15000k">15000k (4K فائق)</option>
-                  <option value="9000k">9000k (4K عالي)</option>
+                  <option value="crf18">تلقائي متوازن (7.5M–9.5M 4K)</option>
+                  <option value="5000k">5000k (4K خفيف بدون تقطيع)</option>
                   <option value="6500k">6500k (4K متوسط)</option>
+                  <option value="8000k">8000k (4K ممتاز)</option>
+                  <option value="9000k">9000k (4K عالي)</option>
+                  <option value="12000k">12000k (4K فائق)</option>
+                  <option value="15000k">15000k (4K ألترا)</option>
                   <option value="4500k">4500k (Full HD)</option>
                   <option value="3000k">3000k (HD عالي)</option>
                   <option value="2000k">2000k (HD متوازن)</option>
@@ -430,7 +436,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                 >
                   <p className="font-black">📶 مالتي كوالتي من نفس اللينك (4K ABR)</p>
                   <p className="text-[11px] opacity-80 mt-0.5">
-                    يخرج الأصلية 4K (باللوجو CRF 18 أو Stream Copy بدون لوجو) + 1080p + 720p + 480p من نفس رابط index.m3u8!
+                    يخرج الأصلية 4K + 1080p + 720p (سلس بدون تقطيع) من نفس رابط index.m3u8!
                   </p>
                 </button>
               </div>
@@ -683,11 +689,87 @@ export const TimeShiftStudioView: React.FC<Props> = ({
               </button>
             </div>
 
-            {/* DIRECT LOGO & OVERLAY CONTROL RIGHT INSIDE TIME-SHIFT */}
+            {/* SINGLE CLEAN LOGO CONTROL */}
             <div className="studio-glass rounded-2xl p-5 space-y-3.5 text-xs">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="text-sm font-extrabold text-white">لوجو قناة الـ Time-Shift والتغطية التلقائية</h3>
-                <div className="flex items-center gap-2">
+                <h3 className="text-sm font-extrabold text-white">لوجو القناة (لوجو واحد)</h3>
+                <div className="flex flex-wrap items-center gap-2">
+                  <label className="cursor-pointer rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 font-bold text-white transition">
+                    {selected.logo_path ? 'تغيير اللوجو PNG' : 'رفع لوجو PNG'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (!f || !selected) return;
+                        try {
+                          await api.uploadLogo(selected.id, f);
+                          if (streamCopyMode) {
+                            setStreamCopyMode(false);
+                            setResolution('original');
+                            setBitrate('crf18');
+                            await api.updateChannel(selected.id, {
+                              video_codec: 'h264',
+                              quality_preset: 'balanced',
+                              resolution: 'original',
+                              video_bitrate: 'crf18'
+                            });
+                          }
+                          setEditLogoOnPreview(true);
+                          if (isLive) await api.restartChannel(selected.id);
+                          onToast('تم رفع اللوجو — حرّكه على البريفيو واضغط تطبيق!');
+                          await onRefresh();
+                        } catch (err) {
+                          onToast((err as Error).message, 'err');
+                        }
+                      }}
+                    />
+                  </label>
+                  {selected.logo_path && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setEditLogoOnPreview(true)}
+                        className="rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-1.5 font-black text-slate-950 transition"
+                      >
+                        🖱️ تحريك وتكبير على البريفيو
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await api.updateChannel(selected.id, { logo_path: '', delogo_w: 0, delogo_h: 0 });
+                            setEditLogoOnPreview(false);
+                            if (isLive) await api.restartChannel(selected.id);
+                            onToast('تم إزالة اللوجو من القناة');
+                            await onRefresh();
+                          } catch (err) {
+                            onToast((err as Error).message, 'err');
+                          }
+                        }}
+                        className="rounded-xl bg-red-600/80 hover:bg-red-500 px-3 py-1.5 font-bold text-white transition"
+                      >
+                        إزالة اللوجو
+                      </button>
+                    </>
+                  )}
+                </div>
+              </div>
+
+              {selected.logo_path ? (
+                <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-950/80 border border-slate-800 p-3">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={selected.logo_path}
+                      alt="Channel Logo"
+                      className="h-10 max-w-[140px] object-contain rounded bg-slate-900 p-1 border border-slate-800"
+                    />
+                    <div className="text-[11px] text-slate-300 font-mono">
+                      <div>المكان: X:{dragX}% | Y:{dragY}%</div>
+                      <div>العرض: {dragWPct}%</div>
+                    </div>
+                  </div>
                   <button
                     type="button"
                     disabled={autoCovering}
@@ -701,198 +783,31 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                         const r = await api.autoCoverLogo(selected.id, videoUrl.trim());
                         setStreamCopyMode(false);
                         onToast(r.message);
-                        onRefresh();
+                        await onRefresh();
                       } catch (err) {
                         onToast((err as Error).message, 'err');
                       } finally {
                         setAutoCovering(false);
                       }
                     }}
-                    className="rounded-xl bg-gradient-to-l from-amber-500 to-rose-500 hover:from-amber-400 hover:to-rose-400 px-3 py-1.5 font-black text-slate-950 transition disabled:opacity-50"
+                    className="rounded-lg bg-slate-800 hover:bg-slate-700 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 transition disabled:opacity-50"
                   >
-                    {autoCovering ? 'جاري كشف اللوجو...' : '🎯 غطّي لوجو القناة تلقائياً'}
+                    {autoCovering ? 'جاري الكشف...' : '🎯 كشف تلقائي'}
                   </button>
-                  <label className="cursor-pointer rounded-xl bg-indigo-600 hover:bg-indigo-500 px-3.5 py-1.5 font-bold text-white transition">
-                    رفع لوجو PNG
-                    <input
-                      type="file"
-                      accept="image/*"
-                      className="hidden"
-                      onChange={async (e) => {
-                        const f = e.target.files?.[0];
-                        if (!f || !selected) return;
-                        await api.uploadLogo(selected.id, f);
-                        if (streamCopyMode) {
-                          setStreamCopyMode(false);
-                          setResolution('original');
-                          setBitrate('crf18');
-                          await api.updateChannel(selected.id, {
-                            video_codec: 'h264',
-                            quality_preset: 'balanced',
-                            resolution: 'original',
-                            video_bitrate: 'crf18'
-                          });
-                        }
-                        if (isLive) await api.restartChannel(selected.id);
-                        onToast('تم رفع اللوجو وتفعيله على بث الـ Time-Shift!');
-                        onRefresh();
-                      }}
-                    />
-                  </label>
                 </div>
-              </div>
-              <label className="flex items-center justify-between rounded-lg bg-slate-950/70 border border-slate-800 px-3 py-2 cursor-pointer">
-                <span className="text-slate-300 font-bold">اكتشاف وتغطية لوجو القناة الأجنبية تلقائياً عند الضغط على "حفظ وتطبيق"</span>
-                <input
-                  type="checkbox"
-                  checked={autoCoverOnSave}
-                  onChange={(e) => setAutoCoverOnSave(e.target.checked)}
-                  className="accent-amber-500"
-                />
-              </label>
+              ) : (
+                <p className="text-[11px] text-slate-400">
+                  ارفع لوجو PNG واحد لقناتك، وبعدها تقدر تسحبه وتكبّره بالماوس أو السلايدرات مباشرة فوق البريفيو.
+                </p>
+              )}
 
-              {/* Quick Pick Official 3D XSPORT 1..4 Logos */}
-              <div className="space-y-1.5">
-                <span className="text-slate-400">اختيار سريع من لوجوهات السيرفر الرسمية (3D PNG):</span>
-                <div className="grid grid-cols-4 gap-2">
-                  {[1, 2, 3, 4].map((num) => {
-                    const p = `/uploads/logos/xsport-${num}.png`;
-                    return (
-                      <button
-                        key={num}
-                        type="button"
-                        onClick={async () => {
-                          if (!selected) return;
-                          setStreamCopyMode(false);
-                          setResolution('original');
-                          setBitrate('crf18');
-                          await api.updateChannel(selected.id, {
-                            logo_path: p,
-                            logo_opacity: 1.0,
-                            video_codec: 'h264',
-                            quality_preset: 'balanced',
-                            resolution: 'original',
-                            video_bitrate: 'crf18'
-                          });
-                          if (isLive) await api.restartChannel(selected.id);
-                          onToast(`تم تفعيل لوجو XSPORT ${num} الرسمي!`);
-                          onRefresh();
-                        }}
-                        className={`rounded-xl p-1.5 bg-slate-950 border transition ${
-                          selected.logo_path === p ? 'border-red-500 ring-1 ring-red-500' : 'border-slate-800 hover:border-slate-600'
-                        }`}
-                      >
-                        <img src={p} alt={`XSPORT ${num}`} className="h-7 w-full object-contain" />
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-              {streamCopyMode && (
+              {streamCopyMode && selected.logo_path && (
                 <div className="rounded-lg bg-amber-950/50 border border-amber-500/40 p-2 text-[11px] text-amber-300">
                   ⚠️ ملاحظة: وضع <strong>Stream Copy</strong> ينسخ الفيديو بدون تعديل؛ لإظهار اللوجو على البث أوقف Stream Copy واضغط حفظ وتطبيق.
                 </div>
               )}
-              <div className="grid grid-cols-4 gap-1.5">
-                {(['top-right', 'top-left', 'bottom-right', 'bottom-left'] as const).map((pos) => (
-                  <button
-                    key={pos}
-                    onClick={async () => {
-                      await api.updateChannel(selected.id, {
-                        logo_position: pos,
-                        logo_x: -1,
-                        logo_y: -1,
-                        delogo_w: 0,
-                        delogo_h: 0
-                      });
-                      if (isLive) await api.restartChannel(selected.id);
-                      onToast(`تم نقل اللوجو إلى ${pos}`);
-                      onRefresh();
-                    }}
-                    className={`rounded-lg py-1.5 font-mono text-[10px] border ${
-                      selected.logo_position === pos
-                        ? 'bg-indigo-600 text-white border-indigo-400'
-                        : 'bg-slate-950 text-slate-400 border-slate-800'
-                    }`}
-                  >
-                    {pos}
-                  </button>
-                ))}
-              </div>
 
-              {/* 1-Click Fine Nudge & Eraser Expand Bar (for instant millimeter precision on any channel) */}
-              <div className="rounded-xl bg-slate-950/80 border border-slate-800 p-2.5 space-y-2">
-                <div className="flex items-center justify-between text-[11px]">
-                  <span className="font-bold text-slate-300">تحريك وتوسيع دقيق بضغطة واحدة (مباشر على البث):</span>
-                  <span className="font-mono text-amber-300">
-                    X:{selected.logo_x >= 0 ? `${selected.logo_x}%` : 'تلقائي'} | Y:{selected.logo_y >= 0 ? `${selected.logo_y}%` : 'تلقائي'} | مسح:{selected.delogo_w ? `${selected.delogo_w}%` : 'تلقائي'}
-                  </span>
-                </div>
-                <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5">
-                  {[
-                    { label: '⬅️ شمال', dx: -1.2, dy: 0, dw: 0, ds: 0 },
-                    { label: 'يمين ➡️', dx: 1.2, dy: 0, dw: 0, ds: 0 },
-                    { label: '⬆️ فوق', dx: 0, dy: -0.8, dw: 0, ds: 0 },
-                    { label: '⬇️ تحت', dx: 0, dy: 0.8, dw: 0, ds: 0 },
-                    { label: '↔️ توسيع المسح', dx: -1.0, dy: 0, dw: 2.2, ds: 16 },
-                    { label: '➕ تكبير اللوجو', dx: -0.6, dy: -0.2, dw: 1.2, ds: 20 }
-                  ].map((b) => (
-                    <button
-                      key={b.label}
-                      type="button"
-                      onClick={async () => {
-                        const baseX = selected.logo_x >= 0 ? selected.logo_x : 73;
-                        const baseY = selected.logo_y >= 0 ? selected.logo_y : 2.5;
-                        const baseScale = selected.logo_scale || 280;
-                        const baseDx = (selected.delogo_w ?? 0) > 0 ? (selected.delogo_x ?? baseX) : baseX;
-                        const baseDy = (selected.delogo_h ?? 0) > 0 ? (selected.delogo_y ?? baseY + 0.8) : baseY + 0.8;
-                        const baseDw = (selected.delogo_w ?? 0) > 0 ? (selected.delogo_w ?? 22) : 22;
-                        const baseDh = (selected.delogo_h ?? 0) > 0 ? (selected.delogo_h ?? 9) : 9;
-
-                        const nextX = Number(Math.max(0.5, Math.min(94, baseX + b.dx)).toFixed(2));
-                        const nextY = Number(Math.max(0.5, Math.min(88, baseY + b.dy)).toFixed(2));
-                        const nextScale = Math.max(80, Math.min(440, baseScale + b.ds));
-                        const nextDx = Number(Math.max(0.5, Math.min(94, baseDx + b.dx)).toFixed(2));
-                        const nextDy = Number(Math.max(0.5, Math.min(88, baseDy + b.dy)).toFixed(2));
-                        const nextDw = Number(Math.max(8, Math.min(98 - nextDx, baseDw + b.dw)).toFixed(2));
-
-                        await api.updateChannel(selected.id, {
-                          logo_x: nextX,
-                          logo_y: nextY,
-                          logo_scale: nextScale,
-                          delogo_x: nextDx,
-                          delogo_y: nextDy,
-                          delogo_w: nextDw,
-                          delogo_h: baseDh
-                        });
-                        if (isLive) await api.restartChannel(selected.id);
-                        onRefresh();
-                      }}
-                      className="rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 py-1.5 text-[11px] font-bold text-slate-200 transition"
-                    >
-                      {b.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <span className="text-slate-400">حجم اللوجو: {selected.logo_scale}px</span>
-                  <input
-                    type="range"
-                    min={80}
-                    max={440}
-                    key={`scale-${selected.logo_scale}`}
-                    defaultValue={selected.logo_scale || 260}
-                    onMouseUp={async (e) => {
-                      await api.updateChannel(selected.id, { logo_scale: Number((e.target as HTMLInputElement).value) });
-                      if (isLive) await api.restartChannel(selected.id);
-                      onRefresh();
-                    }}
-                    className="w-full accent-indigo-500 mt-1"
-                  />
-                </div>
+              {selected.logo_path && (
                 <div>
                   <span className="text-slate-400">الشفافية: {Math.round((selected.logo_opacity ?? 1) * 100)}%</span>
                   <input
@@ -910,7 +825,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                     className="w-full accent-indigo-500 mt-1"
                   />
                 </div>
-              </div>
+              )}
 
               {/* WORLD-CLASS NEWS TICKER CONTROL */}
               <div className="pt-3 border-t border-slate-800 space-y-2.5">
@@ -1063,21 +978,33 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                   <button
                     type="button"
                     onClick={async () => {
-                      const newScale = Math.max(60, Math.min(450, Math.round((dragWPct / 100) * 1280)));
-                      await api.updateChannel(selected.id, {
-                        logo_x: dragX,
-                        logo_y: dragY,
-                        logo_scale: newScale,
-                        logo_opacity: 1.0
-                      });
-                      if (isLive) await api.restartChannel(selected.id);
-                      onToast(`تم تثبيت اللوجو على X:${dragX}% Y:${dragY}%!`);
-                      setEditLogoOnPreview(false);
-                      onRefresh();
+                      try {
+                        const newScale = Math.max(60, Math.min(450, Math.round((dragWPct / 100) * 1280)));
+                        setAutoCoverOnSave(false);
+                        await api.updateChannel(selected.id, {
+                          logo_x: dragX,
+                          logo_y: dragY,
+                          logo_scale: newScale,
+                          logo_opacity: 1.0,
+                          delogo_w: 0,
+                          delogo_h: 0,
+                          ...(streamCopyMode ? { video_codec: 'h264', quality_preset: 'balanced', resolution: 'original' } : {})
+                        });
+                        if (streamCopyMode) {
+                          setStreamCopyMode(false);
+                          setResolution('original');
+                        }
+                        if (isLive) await api.restartChannel(selected.id);
+                        onToast(`تم حفظ وتثبيت اللوجو على X:${dragX}% Y:${dragY}%!`);
+                        setEditLogoOnPreview(false);
+                        await onRefresh();
+                      } catch (err) {
+                        onToast((err as Error).message, 'err');
+                      }
                     }}
                     className="w-full rounded-lg bg-amber-500 hover:bg-amber-400 py-1.5 font-extrabold text-slate-950 transition"
                   >
-                    ✅ تطبيق مكان وحجم اللوجو على البث
+                    ✅ حفظ وتطبيق مكان وحجم اللوجو على البث
                   </button>
                 </div>
               )}
@@ -1125,8 +1052,7 @@ export const TimeShiftStudioView: React.FC<Props> = ({
                     {[
                       { key: 'src', label: 'الأصلية 4K (Source)', file: 'vsource_prog.m3u8' },
                       { key: '1080', label: '1080p FHD', file: 'v1080p_prog.m3u8' },
-                      { key: '720', label: '720p HD', file: 'v720p_prog.m3u8' },
-                      { key: '480', label: '480p SD', file: 'v480p_prog.m3u8' }
+                      { key: '720', label: '720p HD', file: 'v720p_prog.m3u8' }
                     ].map((q) => (
                       <button
                         key={q.key}
