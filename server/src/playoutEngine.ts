@@ -547,13 +547,13 @@ class ChannelRunner {
               '-rc',
               'vbr',
               '-cq',
-              '19',
+              '23',
               '-b:v',
-              '18000k',
+              '7500k',
               '-maxrate',
-              '28000k',
+              '9500k',
               '-bufsize',
-              '56000k',
+              '19000k',
               '-g',
               gop
             ]
@@ -589,7 +589,7 @@ class ChannelRunner {
           '-pix_fmt',
           'yuv420p',
           ...(isCrf18
-            ? ['-crf', '18', '-maxrate', '25000k', '-bufsize', '50000k']
+            ? ['-crf', '22', '-maxrate', '9500k', '-bufsize', '19000k']
             : ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bufsize]),
           '-g',
           gop,
@@ -610,7 +610,7 @@ class ChannelRunner {
           '-pix_fmt',
           'yuv420p',
           ...(isCrf18
-            ? ['-crf', '18', '-maxrate', '25000k', '-bufsize', '50000k']
+            ? ['-crf', '22', '-maxrate', '9500k', '-bufsize', '19000k']
             : ['-b:v', bitrate, '-maxrate', bitrate, '-bufsize', bufsize]),
           '-g',
           gop,
@@ -1180,8 +1180,8 @@ class ChannelRunner {
       if (hasVisualOverlay) {
         const abrGraph = `${videoFilter};[vout]${videoShiftFilter}[vts];${audioFilter};[aout]asplit=4[a0][a1][a2][a3];[vts]split=4[vsrc][v1in][v2in][v3in];[v1in]scale=1920:1080:force_original_aspect_ratio=decrease,pad=1920:1080:(ow-iw)/2:(oh-ih)/2[v1080];[v2in]scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2[v720];[v3in]scale=854:480:force_original_aspect_ratio=decrease,pad=854:480:(ow-iw)/2:(oh-ih)/2[v480]`;
         const srcEnc = useNvenc
-          ? ['-c:v:0', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '21', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', '12000k', '-maxrate:v:0', '16000k', '-bufsize:v:0', '32000k']
-          : ['-c:v:0', 'libx264', '-preset', 'ultrafast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-crf:v:0', '21', '-maxrate:v:0', '14000k', '-bufsize:v:0', '28000k'];
+          ? ['-c:v:0', 'h264_nvenc', '-preset', 'p4', '-rc', 'vbr', '-cq', '23', '-pix_fmt', 'yuv420p', '-g', gop, '-b:v:0', '7500k', '-maxrate:v:0', '9500k', '-bufsize:v:0', '19000k']
+          : ['-c:v:0', 'libx264', '-preset', 'superfast', '-tune', 'zerolatency', '-pix_fmt', 'yuv420p', '-g', gop, '-crf:v:0', '23', '-maxrate:v:0', '9500k', '-bufsize:v:0', '19000k'];
         args.push(
           '-max_muxing_queue_size', '16384',
           '-avoid_negative_ts', 'make_zero',
