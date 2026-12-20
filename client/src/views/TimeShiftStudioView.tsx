@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AudioWaveform,
   Camera,
@@ -69,6 +69,21 @@ export const TimeShiftStudioView: React.FC<Props> = ({
   const [manualVidClock, setManualVidClock] = useState('');
   const [manualAudClock, setManualAudClock] = useState('');
 
+  // Interactive Mouse Drag & Resize Logo right on top of the Live Preview
+  const [editLogoOnPreview, setEditLogoOnPreview] = useState(false);
+  const [dragX, setDragX] = useState(76);
+  const [dragY, setDragY] = useState(3);
+  const [dragWPct, setDragWPct] = useState(18);
+  const previewBoxRef = useRef<HTMLDivElement | null>(null);
+  const dragModeRef = useRef<{
+    type: 'move' | 'resize';
+    startClientX: number;
+    startClientY: number;
+    origX: number;
+    origY: number;
+    origW: number;
+  } | null>(null);
+
   useEffect(() => {
     if (initialChannelId) setSelectedId(initialChannelId);
   }, [initialChannelId]);
@@ -90,7 +105,12 @@ export const TimeShiftStudioView: React.FC<Props> = ({
     setTickerEnabled(selected.ticker_enabled === 1);
     setTickerText(selected.ticker_text || '');
     setTickerBg(selected.ticker_bg_color || '#0B101D');
-  }, [selected?.id]);
+    setDragX(selected.logo_x >= 0 ? selected.logo_x : 76);
+    setDragY(selected.logo_y >= 0 ? selected.logo_y : 3);
+    setDragWPct(
+      Math.max(5, Math.min(35, Number((((selected.logo_scale || 180) / 1280) * 100).toFixed(1))))
+    );
+  }, [selected?.id, selected?.logo_x, selected?.logo_y, selected?.logo_scale]);
 
   const handleCreate4KSports = async () => {
     try {
@@ -919,20 +939,133 @@ export const TimeShiftStudioView: React.FC<Props> = ({
           {/* Right 5 cols: Live Monitor */}
           <div className="xl:col-span-5">
             <div className="studio-glass rounded-2xl p-4 space-y-4 sticky top-4">
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-sm font-extrabold text-white flex items-center gap-2">
                   <Radio className={`h-4 w-4 ${isLive ? 'text-red-500 animate-pulse' : 'text-slate-500'}`} />
                   شاشة مراقبة البث المدمج مباشرة
                 </span>
-                <span className="text-xs font-mono text-slate-400">{resolution}</span>
+                <div className="flex items-center gap-2">
+                  {selected.logo_path && (
+                    <button
+                      type="button"
+                      onClick={() => setEditLogoOnPreview((v) => !v)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold border transition ${
+                        editLogoOnPreview
+                          ? 'bg-amber-500 text-slate-950 border-amber-300'
+                          : 'bg-slate-900 hover:bg-slate-800 text-amber-300 border-amber-500/40'
+                      }`}
+                    >
+                      {editLogoOnPreview ? '✓ إغلاق التحريك' : '🖱️ سحب اللوجو بالماوس'}
+                    </button>
+                  )}
+                  <span className="text-xs font-mono text-slate-400">{resolution}</span>
+                </div>
               </div>
 
-              <HlsPlayer
-                src={`/live/${selected.slug}/index.m3u8`}
-                isLive={isLive}
-                channelName={selected.name}
-                resolution={resolution}
-              />
+              <div
+                ref={previewBoxRef}
+                className="relative select-none"
+                onPointerMove={(e) => {
+                  const d = dragModeRef.current;
+                  const box = previewBoxRef.current;
+                  if (!d || !box) return;
+                  const rect = box.getBoundingClientRect();
+                  const dxPct = ((e.clientX - d.startClientX) / rect.width) * 100;
+                  const dyPct = ((e.clientY - d.startClientY) / rect.height) * 100;
+                  if (d.type === 'move') {
+                    setDragX(Number(Math.max(0.5, Math.min(99 - d.origW, d.origX + dxPct)).toFixed(1)));
+                    setDragY(Number(Math.max(0.5, Math.min(88, d.origY + dyPct)).toFixed(1)));
+                  } else {
+                    setDragWPct(Number(Math.max(5, Math.min(35, d.origW + dxPct)).toFixed(1)));
+                  }
+                }}
+                onPointerUp={() => {
+                  dragModeRef.current = null;
+                }}
+              >
+                <HlsPlayer
+                  src={`/live/${selected.slug}/index.m3u8`}
+                  isLive={isLive}
+                  channelName={selected.name}
+                  resolution={resolution}
+                />
+
+                {editLogoOnPreview && selected.logo_path && (
+                  <div className="absolute inset-0 z-20 pointer-events-auto">
+                    <div
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                        dragModeRef.current = {
+                          type: 'move',
+                          startClientX: e.clientX,
+                          startClientY: e.clientY,
+                          origX: dragX,
+                          origY: dragY,
+                          origW: dragWPct
+                        };
+                      }}
+                      style={{
+                        left: `${dragX}%`,
+                        top: `${dragY}%`,
+                        width: `${dragWPct}%`
+                      }}
+                      className="absolute cursor-move border-2 border-dashed border-amber-400 bg-black/25 rounded shadow-lg"
+                      title="اسحب اللوجو بالماوس فوق لوجو القناة الأجنبية"
+                    >
+                      <img
+                        src={selected.logo_path}
+                        alt="logo-drag"
+                        draggable={false}
+                        className="w-full h-auto block pointer-events-none"
+                      />
+                      <div
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                          dragModeRef.current = {
+                            type: 'resize',
+                            startClientX: e.clientX,
+                            startClientY: e.clientY,
+                            origX: dragX,
+                            origY: dragY,
+                            origW: dragWPct
+                          };
+                        }}
+                        className="absolute -bottom-2 -right-2 h-4 w-4 rounded-full bg-amber-400 border-2 border-slate-950 cursor-nwse-resize shadow"
+                        title="اسحب لتكبير أو تصغير اللوجو"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {editLogoOnPreview && selected.logo_path && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-amber-950/40 border border-amber-500/40 px-3 py-2 text-[11px]">
+                  <span className="font-mono text-amber-200">
+                    X:{dragX}% | Y:{dragY}% | العرض:{dragWPct}%
+                  </span>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const newScale = Math.max(60, Math.min(450, Math.round((dragWPct / 100) * 1280)));
+                      await api.updateChannel(selected.id, {
+                        logo_x: dragX,
+                        logo_y: dragY,
+                        logo_scale: newScale,
+                        logo_opacity: 1.0
+                      });
+                      if (isLive) await api.restartChannel(selected.id);
+                      onToast(`تم تثبيت اللوجو على X:${dragX}% Y:${dragY}%!`);
+                      setEditLogoOnPreview(false);
+                      onRefresh();
+                    }}
+                    className="rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1 font-extrabold text-slate-950 transition"
+                  >
+                    ✅ تطبيق مكان وحجم اللوجو
+                  </button>
+                </div>
+              )}
 
               {/* OUTPUT STREAM LINKS (HLS + MPEG-TS) */}
               <div className="rounded-xl bg-slate-950/90 border border-indigo-500/30 p-3 space-y-2 text-xs">
